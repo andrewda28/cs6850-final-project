@@ -1,3 +1,4 @@
+
 import argparse
 import json
 from pathlib import Path
@@ -103,8 +104,73 @@ def load_test_patients(diagnosis_file):
 
     print("Selected test patients:", len(merged))
     print("Evaluable patients:", len(references))
-    print("Uncertain exclusions:",
-          len(merged) - len(references))
+    print(
+        "Uncertain exclusions:",
+        len(merged) - len(references)
+    )
+
+    return patients, references
+
+
+def load_stratified_patients(diagnosis_file):
+
+    base = Path("data/processed")
+
+    development_file = base / "stratified_development.csv"
+    test_file = base / "stratified_test.csv"
+
+    development = pd.read_csv(
+        development_file,
+        dtype=str,
+        keep_default_na=False
+    )
+
+    test = pd.read_csv(
+        test_file,
+        dtype=str,
+        keep_default_na=False
+    )
+
+    for dataset in [development, test]:
+
+        if dataset["subject_id"].duplicated().any():
+            raise ValueError("Duplicate patients detected")
+
+        if dataset["subject_id"].str.strip().eq("").any():
+            raise ValueError("Missing patient ID")
+
+        numeric_labels = pd.to_numeric(
+            dataset[HUMAN_LABEL_COLUMN],
+            errors="raise"
+        )
+
+        if not numeric_labels.isin([0, 1]).all():
+            raise ValueError("Invalid binary labels")
+
+    development_ids = set(development["subject_id"])
+    test_ids = set(test["subject_id"])
+
+    if development_ids & test_ids:
+        raise ValueError("Development and test overlap")
+
+    if len(development) != 203 or len(test) != 51:
+        raise ValueError("Unexpected stratified dataset size")
+
+    patients, references = recover_icd_versions(
+        test_file,
+        diagnosis_file
+    )
+
+    if {p.patient_id for p in patients} != test_ids:
+        raise ValueError("Patient mismatch")
+
+    if {r.patient_id for r in references} != test_ids:
+        raise ValueError("Reference label mismatch")
+
+    print("\nSTRATIFIED DATASET LOADED")
+    print("Development patients:", len(development))
+    print("Test patients:", len(test))
+    print("Patient overlap:", 0)
 
     return patients, references
 
@@ -113,9 +179,29 @@ def main():
 
     parser = argparse.ArgumentParser()
 
-    parser.add_argument("--diagnoses", required=True, type=Path)
-    parser.add_argument("--dictionary", required=True, type=Path)
-    parser.add_argument("--excel", required=True, type=Path)
+    parser.add_argument(
+        "--stratified",
+        action="store_true",
+        help="Evaluate using the stratified HW1 test set"
+    )
+
+    parser.add_argument(
+        "--diagnoses",
+        required=True,
+        type=Path
+    )
+
+    parser.add_argument(
+        "--dictionary",
+        required=True,
+        type=Path
+    )
+
+    parser.add_argument(
+        "--excel",
+        required=True,
+        type=Path
+    )
 
     parser.add_argument(
         "--baseline-only",
@@ -155,20 +241,33 @@ def main():
     args = parser.parse_args()
 
     if not args.baseline_only:
+
         if not args.local_model or not args.approved_local:
+
             parser.error(
                 "Full evaluation requires an approved local model"
             )
 
-    patients, references = load_test_patients(
-        args.diagnoses
-    )
+    # Load the selected evaluation dataset
+    if args.stratified:
 
+        patients, references = load_stratified_patients(
+            args.diagnoses
+        )
+
+    else:
+
+        patients, references = load_test_patients(
+            args.diagnoses
+        )
+
+    # Build the ICD diagnosis code set
     positive_codes = build_icd_code_set(
         args.excel,
         args.dictionary
     )
 
+    # Initialize the ICD baseline
     models = [
         ICDBaseline(
             positive_codes,
@@ -176,6 +275,7 @@ def main():
         )
     ]
 
+    # Initialize the LLM-based approaches
     if not args.baseline_only:
 
         client = create_client(
@@ -204,6 +304,7 @@ def main():
             )
         ])
 
+    # Evaluate every model on the same patients
     results = {}
 
     for model in models:
@@ -220,12 +321,25 @@ def main():
             predictions
         )
 
+    # Build the experiment report
     report = {
-        "data_version": "independent-test-cohort-v1",
-        "sampling": "25 positive-enriched and 25 negative-enriched",
-        "selected_patients": 50,
+        "data_version": (
+            "hw1-retrospective-stratified-v1"
+            if args.stratified
+            else "independent-test-cohort-v1"
+        ),
+        "sampling": (
+            "80/20 stratified HW1 split"
+            if args.stratified
+            else "25 positive-enriched and 25 negative-enriched"
+        ),
+        "selected_patients": (
+            51 if args.stratified else 50
+        ),
         "evaluated_patients": len(references),
-        "uncertain_exclusions": 50 - len(references),
+        "uncertain_exclusions": (
+            51 if args.stratified else 50
+        ) - len(references),
         "models": {
             model.name: model.describe()
             for model in models
@@ -233,18 +347,60 @@ def main():
         "results": results
     }
 
-    filename = (
-        "test_icd_baseline_results.json"
-        if args.baseline_only
-        else "final_experiment_results.json"
-    )
+    # Include additional information for the stratified split
+    if args.stratified:
+
+        report["development_patients"] = 203
+
+        report["pre_split_uncertain_exclusions"] = 33
+
+        report["reference_source"] = (
+            "Existing HW1 annotations"
+        )
+
+        report["split_seed"] = 6850
+
+        report["prior_data_exposure"] = (
+            "ICD baseline previously evaluated on full HW1 dataset; "
+            "LLM development exposure not yet confirmed"
+        )
+
+    # Choose the appropriate output filename
+    if args.stratified:
+
+        filename = (
+            "stratified_icd_baseline_results.json"
+            if args.baseline_only
+            else "stratified_experiment_results.json"
+        )
+
+    else:
+
+        filename = (
+            "test_icd_baseline_results.json"
+            if args.baseline_only
+            else "final_experiment_results.json"
+        )
 
     output = Path("data/processed") / filename
 
     with open(output, "w") as f:
-        json.dump(report, f, indent=2, allow_nan=False)
 
-    print(json.dumps(report, indent=2, allow_nan=False))
+        json.dump(
+            report,
+            f,
+            indent=2,
+            allow_nan=False
+        )
+
+    print(
+        json.dumps(
+            report,
+            indent=2,
+            allow_nan=False
+        )
+    )
+
     print("\nSaved results:", output)
 
 
