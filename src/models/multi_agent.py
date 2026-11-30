@@ -14,9 +14,83 @@ class MultiAgent(ScoredClassifier):
         super().__init__("multi_agent", threshold)
         self.client = client
 
+    def _medication_agent(self, patient):
+        role = """
+        Medication Review Agent
+
+        Review medication records.
+
+        Assess evidence supporting or opposing
+        AD/ADRD.
+
+        Strong evidence may include:
+        - donepezil
+        - memantine
+        - rivastigmine
+        - galantamine
+        - lecanemab
+        - donanemab
+        """
+        return self.client.score(patient, role)
+
+    def _radiology_agent(self, patient):
+        role = """
+        Radiology Review Agent
+
+        Review radiology findings for evidence of
+        chronic neurodegenerative disease.
+
+        Consider:
+        - hippocampal atrophy
+        - temporal lobe atrophy
+        - cerebral volume loss
+        - chronic microvascular disease
+        """
+
+        return self.client.score(patient,role)
+
+    def _procedure_agent(self, patient):
+        role = """
+        Procedure and Clinical Workup Agent
+
+        Review procedures and diagnostic workups.
+
+        Consider:
+        - falls
+        - recurrent falls
+        - neurologic evaluations
+        - lumbar puncture
+        - EEG
+        - cognitive testing
+        - evidence of functional decline
+        Distinguish chronic cognitive impairment from isolated acute delirium.
+        """
+
+        return self.client.score(patient, role)
+
+    def _notes_agent(self, patient):
+        role = """
+        Clinical Notes Agent
+
+        Review clinician documentation.
+
+        Consider:
+        - dementia diagnoses
+        - memory complaints
+        - caregiver concerns
+        - impaired daily functioning
+        - progressive cognitive decline
+        """
+
+        return self.client.score(patient,role)
+
     def predict(self, patient: Patient) -> Prediction:
         started = perf_counter()
-        responses = [self.client.score(patient, role) for role in self.roles]
+        medication = self._medication_agent(patient)
+        radiology = self._radiology_agent(patient)
+        procedures = self._procedure_agent(patient)
+        notes = self._notes_agent(patient)
+        responses = [medication,radiology,procedures,notes]
         score = sum(r.score for r in responses) / len(responses)
         usage = sum((r.usage for r in responses), Usage())
         return self._prediction(patient, score, usage, started, "multi")
