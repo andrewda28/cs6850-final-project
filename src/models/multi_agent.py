@@ -9,6 +9,13 @@ from src.schemas import Patient, Prediction, Usage
 
 class MultiAgent(ScoredClassifier):
     
+    roles = (
+        "Medication Review Agent",
+        "Radiology Review Agent",
+        "Procedure and Clinical Workup Agent",
+        "Clinical Notes Agent"
+    )
+    
     def __init__(self, client: LLMClient, *, threshold: float = 0.5):
         super().__init__("multi_agent", threshold)
         self.client = client
