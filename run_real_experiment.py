@@ -174,6 +174,32 @@ def load_stratified_patients(diagnosis_file):
 
     return patients, references
 
+def load_specific_patient_data(procedures_file, radiology_file, medication_file, notes_file)
+    procedures_all = pd.read_csv(
+        procedures_file,
+        dtype=str,
+        keep_default_na=False
+    )
+
+    radiology_all = pd.read_csv(
+        radiology_file,
+        dtype=str,
+        keep_default_na=False
+    )
+
+    medication_all = pd.read_csv(
+        medication_file,
+        dtype=str,
+        keep_default_na=False
+    )
+
+    notes_all = pd.read_csv(
+        notes_file,
+        dtype=str,
+        keep_default_na=False
+    )
+    return procedures_all, radiology_all, medication_all, notes_all
+
 
 def main():
 
