@@ -174,27 +174,48 @@ def load_stratified_patients(diagnosis_file):
 
     return patients, references
 
-def load_specific_patient_data(procedures_file, radiology_file, medication_file, notes_file)
+def load_specific_patient_data(procedures_file, radiology_file, medication_file, notes_file):
     procedures_all = pd.read_csv(
         procedures_file,
+        usecols=[
+        "subject_id",
+        "hadm_id",
+        "icd_code", 
+        "icd_version"
+            ], 
         dtype=str,
         keep_default_na=False
     )
 
     radiology_all = pd.read_csv(
         radiology_file,
+        usecols=[
+        "subject_id",
+        "hadm_id",
+        "text"
+            ],
         dtype=str,
         keep_default_na=False
     )
 
     medication_all = pd.read_csv(
         medication_file,
+        usecols=[
+        "subject_id",
+        "hadm_id",
+        "medication"
+            ],
         dtype=str,
         keep_default_na=False
     )
 
     notes_all = pd.read_csv(
         notes_file,
+        usecols=[
+        "subject_id",
+        "hadm_id",
+        "text"
+            ],
         dtype=str,
         keep_default_na=False
     )
@@ -209,7 +230,7 @@ class PatientFragment:
     procedure_text: str
     notes_text: str
     
-def find_specific_patient_data(patient, procedures_all, radiology_all, medication_all, notes_all) -> PatientFragment
+def find_specific_patient_data(patient, procedures_all, radiology_all, medication_all, notes_all) -> PatientFragment:
     patient_id = str(patient.patient_id)
 
     procedure_rows = procedures_all[
@@ -270,19 +291,19 @@ def main():
         type=Path
     )
 
-        parser.add_argument(
+    parser.add_argument(
         "--excel_radiology",
         required=True,
         type=Path
     )
 
-        parser.add_argument(
+    parser.add_argument(
         "--excel_procedures",
         required=True,
         type=Path
     )
 
-        parser.add_argument(
+    parser.add_argument(
         "--excel_procedures_dict",
         required=True,
         type=Path
@@ -366,6 +387,29 @@ def main():
         )
     ]
 
+    #Load the patient data 
+    procedures_all, radiology_all, medication_all, notes_all = (
+        load_specific_patient_data(
+            args.excel_procedures,
+            args.excel_radiology,
+            args.excel_medications,
+            args.excel_notes
+        )
+    )
+
+    #Merge Procedures with ICD codes 
+    procedure_dictionary = pd.read_csv(
+    args.excel_procedures_dict,
+    dtype=str,
+    keep_default_na=False
+        )
+
+    procedures_all = procedures_all.merge(
+    procedure_dictionary,
+    on=["icd_code", "icd_version"],
+    how="left"
+        )
+
     # Initialize the LLM-based approaches
     if not args.baseline_only:
 
@@ -402,10 +446,30 @@ def main():
 
         print(f"\nEvaluating {model.name}...")
 
-        predictions = [
-            model.predict(patient)
-            for patient in patients
-        ]
+        predictions = []
+
+            for patient in patients:
+            
+                if isinstance(model, MultiAgent):
+            
+                    patient_fragment = find_specific_patient_data(
+                        patient,
+                        procedures_all,
+                        radiology_all,
+                        medication_all,
+                        notes_all
+                    )
+            
+                    prediction = model.predict(
+                        patient,
+                        patient_fragment
+                    )
+            
+                else:
+            
+                    prediction = model.predict(patient)
+            
+                predictions.append(prediction)
 
         results[model.name] = evaluate(
             references,
