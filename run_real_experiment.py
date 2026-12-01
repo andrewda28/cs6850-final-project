@@ -199,7 +199,42 @@ def load_specific_patient_data(procedures_file, radiology_file, medication_file,
         keep_default_na=False
     )
     return procedures_all, radiology_all, medication_all, notes_all
+    
+from dataclasses import dataclass
 
+@dataclass
+class PatientFragment:
+    medication_text: str
+    radiology_text: str
+    procedure_text: str
+    notes_text: str
+    
+def find_specific_patient_data(patient, procedures_all, radiology_all, medication_all, notes_all) -> PatientFragment
+    patient_id = str(patient.patient_id)
+
+    procedure_rows = procedures_all[
+        procedures_all["subject_id"].astype(str) == patient_id
+    ]
+
+    radiology_rows = radiology_all[
+        radiology_all["subject_id"].astype(str) == patient_id
+    ]
+
+    medication_rows = medication_all[
+        medication_all["subject_id"].astype(str) == patient_id
+    ]
+
+    notes_rows = notes_all[
+        notes_all["subject_id"].astype(str) == patient_id
+    ]
+
+    patient_data = PatientFragment(
+        medication_text=medication_rows.to_string(index=False),
+        radiology_text=radiology_rows.to_string(index=False),
+        procedure_text=procedure_rows.to_string(index=False),
+        notes_text=notes_rows.to_string(index=False)
+    )
+    return patient_data
 
 def main():
 
@@ -243,6 +278,12 @@ def main():
 
         parser.add_argument(
         "--excel_procedures",
+        required=True,
+        type=Path
+    )
+
+        parser.add_argument(
+        "--excel_procedures_dict",
         required=True,
         type=Path
     )
