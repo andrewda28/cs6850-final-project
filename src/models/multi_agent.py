@@ -6,6 +6,7 @@ from src.llm_client import LLMClient
 from src.models.base import ScoredClassifier
 from src.schemas import Patient, Prediction, Usage
 
+from concurrent.futures import ThreadPoolExecutor
 
 class MultiAgent(ScoredClassifier):
     
@@ -106,11 +107,14 @@ class MultiAgent(ScoredClassifier):
 
     def predict(self, patient: Patient, patient_data) -> Prediction:
         started = perf_counter()
-        medication_score = self._medication_agent(patient, patient_data)
-        radiology_score = self._radiology_agent(patient, patient_data)
-        procedures_score = self._procedure_agent(patient, patient_data)
-        notes_score = self._notes_agent(patient, patient_data)
-        responses = [medication_score,radiology_score,procedures_score,notes_score]
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [
+                executor.submit(self._medication_agent, patient, patient_data),
+                executor.submit(self._radiology_agent, patient, patient_data),
+                executor.submit(self._procedure_agent, patient, patient_data),
+                executor.submit(self._notes_agent, patient, patient_data)
+            ]
+            responses = [future.result() for future in futures]
         score = sum(r.score for r in responses) / len(responses)
         usage = sum((r.usage for r in responses), Usage())
         return self._prediction(patient, score, usage, started, "multi")
