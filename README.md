@@ -250,6 +250,15 @@ The runner publishes complete output files and stops if any case fails. It has
 no patient-level resume or retry. Measured latency varies across runs and
 excludes the shared evidence load and synthetic compatibility request.
 
+### Provenance of the 51-patient retrospective run
+
+The original run finished on December 1, 2026 at approximately 01:02 EST.
+It used the local integration working tree with uncommitted changes, including the
+three evidence and cohort modules restored here. The saved aggregate report has
+the model and evidence configurations but no source commit or worktree snapshot.
+The results therefore cannot be attributed to merge commit `3444365` or to this
+restoration. No real inference was rerun for the restoration.
+
 ## Loading HW1 development exports
 
 `load_hw1(paths)` reads the inspected HW1 CSV export format. The user confirmed
