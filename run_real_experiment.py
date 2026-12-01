@@ -174,7 +174,7 @@ def load_stratified_patients(diagnosis_file):
 
     return patients, references
 
-def load_specific_patient_data(procedures_file, radiology_file, medication_file, notes_file)
+def load_specific_patient_data(procedures_file, radiology_file, medication_file, notes_file):
     procedures_all = pd.read_csv(
         procedures_file,
         dtype=str,
@@ -235,13 +235,13 @@ def main():
         type=Path
     )
 
-        parser.add_argument(
+    parser.add_argument(
         "--excel_radiology",
         required=True,
         type=Path
     )
 
-        parser.add_argument(
+    parser.add_argument(
         "--excel_procedures",
         required=True,
         type=Path
