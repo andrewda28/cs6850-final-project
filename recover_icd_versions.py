@@ -1,11 +1,10 @@
 import argparse
-import csv
-import gzip
 
 from pathlib import Path
 from collections import defaultdict, Counter
 
-from src.data_loader import load_hw1
+from src.data_loader import HW1Development, load_hw1
+from src.evidence import ENCOUNTER_COLUMNS, csv_rows
 from src.schemas import DiagnosisCode
 
 
@@ -14,56 +13,21 @@ MERGED_FILE = Path("data/processed/merged_hw1.csv")
 
 def recover_icd_versions(merged_file, diagnosis_file):
 
-    csv.field_size_limit(
-        max(csv.field_size_limit(), 16 * 1024 * 1024)
-    )
+    return resolve_diagnoses(load_hw1([merged_file]), diagnosis_file)
 
-    cohort = load_hw1([merged_file])
 
-    # Identify the encounters we need
-    encounters = set()
-
-    with open(merged_file, newline="", encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            key = (
-                row["subject_id"].strip(),
-                row["hadm_id"].strip()
-            )
-            encounters.add(key)
-
-    print("Encounters to match:", len(encounters))
-
-    # Recover diagnosis codes and versions
+def resolve_diagnoses(cohort: HW1Development, diagnosis_file):
+    encounters = set(cohort.encounters.items())
     diagnoses = defaultdict(set)
+    for row in csv_rows(Path(diagnosis_file), ENCOUNTER_COLUMNS + ("icd_version", "icd_code")):
+        key = (row["subject_id"].strip(), row["hadm_id"].strip())
+        if key not in encounters:
+            continue
+        version, code = row["icd_version"].strip(), row["icd_code"].strip()
+        if version not in {"9", "10"} or not code:
+            raise ValueError("Invalid source diagnosis")
+        diagnoses[key].add(DiagnosisCode(f"ICD-{version}", code))
 
-    with gzip.open(
-        diagnosis_file, "rt", newline="", encoding="utf-8"
-    ) as f:
-
-        for row in csv.DictReader(f):
-
-            key = (
-                row["subject_id"].strip(),
-                row["hadm_id"].strip()
-            )
-
-            if key not in encounters:
-                continue
-
-            version = row["icd_version"].strip()
-            code = row["icd_code"].strip()
-
-            if version not in {"9", "10"} or not code:
-                raise ValueError("Invalid source diagnosis")
-
-            diagnoses[key].add(
-                DiagnosisCode(
-                    system=f"ICD-{version}",
-                    code=code
-                )
-            )
-
-    # Convert diagnosis sets into tuples
     diagnoses_by_encounter = {
         key: tuple(
             sorted(codes, key=lambda c: (c.system, c.code))
@@ -75,10 +39,8 @@ def recover_icd_versions(merged_file, diagnosis_file):
     print("Missing encounters:",
           len(encounters - diagnoses.keys()))
 
-    # Validate using Andrew's existing data loader
     patients = cohort.to_patients(diagnoses_by_encounter)
 
-    # Keep binary-labeled patients for evaluation
     reference_ids = {
         reference.patient_id
         for reference in cohort.references

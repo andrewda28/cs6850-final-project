@@ -22,7 +22,9 @@ def model_name(name):
     return MODEL_NAMES.get(name, name)
 
 
-def save_plot(fig, output_dir, filename):
+def save_plot(fig, output_dir, filename, synthetic=False):
+    if synthetic:
+        fig.suptitle("Synthetic infrastructure check", fontsize=11)
     fig.tight_layout()
     path = output_dir / filename
     fig.savefig(path, dpi=300, bbox_inches="tight")
@@ -30,7 +32,7 @@ def save_plot(fig, output_dir, filename):
     print("Saved:", path)
 
 
-def plot_metrics(results, metrics, title, filename, output_dir):
+def plot_metrics(results, metrics, title, filename, output_dir, synthetic=False):
 
     names = list(results)
     x = np.arange(len(names))
@@ -72,10 +74,10 @@ def plot_metrics(results, metrics, title, filename, output_dir):
     ax.legend()
     ax.grid(axis="y", alpha=0.2)
 
-    save_plot(fig, output_dir, filename)
+    save_plot(fig, output_dir, filename, synthetic)
 
 
-def plot_confusion_matrices(results, output_dir):
+def plot_confusion_matrices(results, output_dir, synthetic=False):
 
     for name, result in results.items():
 
@@ -114,11 +116,12 @@ def plot_confusion_matrices(results, output_dir):
         save_plot(
             fig,
             output_dir,
-            f"confusion_{name}.png"
+            f"confusion_{name}.png",
+            synthetic
         )
 
 
-def plot_runtime(results, output_dir):
+def plot_runtime(results, output_dir, synthetic=False):
 
     names = list(results)
 
@@ -150,10 +153,10 @@ def plot_runtime(results, output_dir):
     ax.set_title("Model Runtime Comparison")
     ax.grid(axis="y", alpha=0.2)
 
-    save_plot(fig, output_dir, "runtime.png")
+    save_plot(fig, output_dir, "runtime.png", synthetic)
 
 
-def plot_tokens(results, output_dir):
+def plot_tokens(results, output_dir, synthetic=False):
 
     names = list(results)
     x = np.arange(len(names))
@@ -197,10 +200,10 @@ def plot_tokens(results, output_dir):
     ax.set_title("LLM Token Usage")
     ax.legend()
 
-    save_plot(fig, output_dir, "token_usage.png")
+    save_plot(fig, output_dir, "token_usage.png", synthetic)
 
 
-def plot_llm_calls(results, output_dir):
+def plot_llm_calls(results, output_dir, synthetic=False):
 
     names = list(results)
 
@@ -222,10 +225,10 @@ def plot_llm_calls(results, output_dir):
     ax.set_title("LLM Call Comparison")
     ax.set_ylim(0, max(values + [1]) * 1.2)
 
-    save_plot(fig, output_dir, "llm_calls.png")
+    save_plot(fig, output_dir, "llm_calls.png", synthetic)
 
 
-def plot_adaptive_routes(results, output_dir):
+def plot_adaptive_routes(results, output_dir, synthetic=False):
 
     adaptive = results.get("adaptive_agent")
 
@@ -248,7 +251,7 @@ def plot_adaptive_routes(results, output_dir):
 
     ax.set_title("Adaptive Agent Routing")
 
-    save_plot(fig, output_dir, "adaptive_routes.png")
+    save_plot(fig, output_dir, "adaptive_routes.png", synthetic)
 
 
 def main():
@@ -275,6 +278,7 @@ def main():
         report = json.load(f)
 
     results = report["results"]
+    synthetic = report.get("data_version", "").startswith("fully-synthetic")
 
     if not results:
         raise ValueError("No model results found")
@@ -286,7 +290,8 @@ def main():
         ["accuracy", "f1", "auroc"],
         "Overall Model Performance",
         "model_performance.png",
-        args.output
+        args.output,
+        synthetic
     )
 
     plot_metrics(
@@ -294,14 +299,15 @@ def main():
         ["sensitivity", "specificity", "ppv"],
         "Classification Performance",
         "classification_performance.png",
-        args.output
+        args.output,
+        synthetic
     )
 
-    plot_confusion_matrices(results, args.output)
-    plot_runtime(results, args.output)
-    plot_tokens(results, args.output)
-    plot_llm_calls(results, args.output)
-    plot_adaptive_routes(results, args.output)
+    plot_confusion_matrices(results, args.output, synthetic)
+    plot_runtime(results, args.output, synthetic)
+    plot_tokens(results, args.output, synthetic)
+    plot_llm_calls(results, args.output, synthetic)
+    plot_adaptive_routes(results, args.output, synthetic)
 
     print("\nALL FIGURES GENERATED")
     print("Output directory:", args.output)

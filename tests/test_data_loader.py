@@ -34,7 +34,7 @@ def diagnoses(patient_id="synthetic-p", admission_id="synthetic-a"):
 
 def test_manual_labels_are_separate_and_missing_review_time_is_unknown(tmp_path):
     cohort = load_hw1([write_export(tmp_path, [synthetic_row()])])
-    assert cohort.references[0].label == 1  # Disagrees with both fixture ICD/final fields.
+    assert cohort.references[0].label == 1
     assert cohort.references[0].human_review_seconds is None
     patient, = cohort.to_patients(diagnoses())
     assert patient.clinical_text == synthetic_row()["text"]

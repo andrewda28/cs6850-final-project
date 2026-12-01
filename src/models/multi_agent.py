@@ -1,4 +1,4 @@
-"""Minimal role-based ensemble, not a validated clinical multi-agent protocol."""
+"""Specialized role-based AD/ADRD ensemble."""
 
 from time import perf_counter
 
@@ -8,113 +8,104 @@ from src.schemas import Patient, Prediction, Usage
 
 
 class MultiAgent(ScoredClassifier):
-    
-    def __init__(self, client: LLMClient, *, threshold: float = 0.5):
+
+    specialist_prompts = (
+        ("medication_text", """
+        Medication Review Agent.
+
+        Assess medication evidence supporting or
+        opposing AD/ADRD.
+
+        Consider donepezil, memantine, rivastigmine,
+        galantamine, lecanemab, and donanemab.
+
+        Missing medication evidence does not rule
+        out dementia.
+        """),
+        ("radiology_text", """
+        Radiology Review Agent.
+
+        Assess imaging evidence of chronic
+        neurodegenerative disease.
+
+        Consider hippocampal atrophy, temporal
+        lobe atrophy, cerebral volume loss,
+        and chronic microvascular disease.
+
+        These findings alone do not establish
+        a dementia diagnosis.
+        """),
+        ("procedure_text", """
+        Procedure and Clinical Workup Agent.
+
+        Assess procedures and diagnostic workups
+        for evidence supporting AD/ADRD.
+
+        Consider neurological evaluations,
+        lumbar puncture, EEG, and cognitive testing.
+
+        Distinguish chronic cognitive impairment
+        from isolated acute delirium.
+        """),
+        ("clinical_text", """
+        Clinical Notes Agent.
+
+        Assess clinician documentation for
+        evidence supporting or opposing AD/ADRD.
+
+        Consider dementia diagnoses, memory
+        complaints, caregiver concerns,
+        impaired daily functioning, and
+        progressive cognitive decline.
+        """),
+    )
+    diagnosis_role = "Diagnosis code review. No specialist text evidence is available."
+
+    def __init__(
+        self,
+        client: LLMClient,
+        *,
+        threshold: float = 0.5
+    ):
         super().__init__("multi_agent", threshold)
         self.client = client
 
-    def _medication_agent(self, patient, patient_data):
-        role = """
-        Medication Review Agent
+    def evidence_inputs(self, patient: Patient) -> list[tuple[Patient, str]]:
+        inputs = [
+            (Patient(patient.patient_id, patient.diagnoses, text), role)
+            for field, role in self.specialist_prompts
+            if (text := getattr(patient, field)).strip()
+        ]
+        return inputs or [(Patient(patient.patient_id, patient.diagnoses), self.diagnosis_role)]
 
-        Review medication records.
-
-        Assess evidence supporting or opposing
-        AD/ADRD.
-
-        Strong evidence may include:
-        - donepezil
-        - memantine
-        - rivastigmine
-        - galantamine
-        - lecanemab
-        - donanemab
-        """
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.medication_text
-            )
-        return self.client.score(modified_patient, role)
-
-    def _radiology_agent(self, patient, patient_data):
-        role = """
-        Radiology Review Agent
-
-        Review radiology findings for evidence of
-        chronic neurodegenerative disease.
-
-        Consider:
-        - hippocampal atrophy
-        - temporal lobe atrophy
-        - cerebral volume loss
-        - chronic microvascular disease
-        """
-
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.radiology_text
-            )
-        return self.client.score(modified_patient,role)
-
-    def _procedure_agent(self, patient, patient_data):
-        role = """
-        Procedure and Clinical Workup Agent
-
-        Review procedures and diagnostic workups.
-
-        Consider:
-        - falls
-        - recurrent falls
-        - neurologic evaluations
-        - lumbar puncture
-        - EEG
-        - cognitive testing
-        - evidence of functional decline
-        Distinguish chronic cognitive impairment from isolated acute delirium.
-        """
-
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.procedure_text
-            )
-        return self.client.score(modified_patient,role)
-
-    def _notes_agent(self, patient, patient_data):
-        role = """
-        Clinical Notes Agent
-
-        Review clinician documentation.
-
-        Consider:
-        - dementia diagnoses
-        - memory complaints
-        - caregiver concerns
-        - impaired daily functioning
-        - progressive cognitive decline
-        """
-
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.notes_text
-            )
-        return self.client.score(modified_patient,role)
-
-
-    def predict(self, patient: Patient, patient_data) -> Prediction:
+    def predict(self, patient: Patient) -> Prediction:
         started = perf_counter()
-        medication_score = self._medication_agent(patient, patient_data)
-        radiology_score = self._radiology_agent(patient, patient_data)
-        procedures_score = self._procedure_agent(patient, patient_data)
-        notes_score = self._notes_agent(patient, patient_data)
-        responses = [medication_score,radiology_score,procedures_score,notes_score]
-        score = sum(r.score for r in responses) / len(responses)
-        usage = sum((r.usage for r in responses), Usage())
-        return self._prediction(patient, score, usage, started, "multi")
+        inputs = self.evidence_inputs(patient)
+        responses = [self.client.score(evidence, role) for evidence, role in inputs]
+
+        score = sum(
+            r.score for r in responses
+        ) / len(responses)
+
+        usage = sum(
+            (r.usage for r in responses),
+            Usage()
+        )
+
+        return self._prediction(
+            patient,
+            score,
+            usage,
+            started,
+            "diagnosis_only" if inputs[0][1] == self.diagnosis_role else "multi"
+        )
 
     def describe(self) -> dict:
-        return {"name": self.name, "threshold": self.threshold, "roles": list(self.roles),
-                "aggregation": "arithmetic_mean", "client": self.client.describe()}
+        return {
+            "name": self.name,
+            "threshold": self.threshold,
+            "roles": [field.removesuffix("_text") for field, _ in self.specialist_prompts],
+            "aggregation": "arithmetic_mean",
+            "missing_evidence": "skip_empty_specialists; one diagnosis-only call if all are empty",
+            "client": self.client.describe(),
+        }
