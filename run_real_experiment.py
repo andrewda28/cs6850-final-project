@@ -204,6 +204,30 @@ def main():
     )
 
     parser.add_argument(
+        "--excel_medications",
+        required=True,
+        type=Path
+    )
+
+        parser.add_argument(
+        "--excel_radiology",
+        required=True,
+        type=Path
+    )
+
+        parser.add_argument(
+        "--excel_procedures",
+        required=True,
+        type=Path
+    )
+
+    parser.add_argument(
+        "--excel_notes",
+        required=True,
+        type=Path
+    )
+
+    parser.add_argument(
         "--baseline-only",
         action="store_true"
     )
