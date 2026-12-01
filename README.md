@@ -13,8 +13,8 @@ thresholds, and escalation rules before evaluating that cohort.
 
 ## Setup and quick start
 
-Python 3.11+ is required. Runtime code uses only the standard library; pytest is the
-only direct test dependency. Run commands from the repository root:
+Python 3.11+ is required. The core classifiers use the standard library. Data workflows use pandas and
+openpyxl, plots use matplotlib, and tests use pytest. Run commands from the repository root:
 
 ```bash
 python3 -m venv .venv
@@ -50,7 +50,8 @@ are zero because no inference occurs. Latency is measured and will vary.
 These are **internal application schemas, not MIMIC schemas**:
 
 - `Patient(patient_id, diagnoses, clinical_text)` carries a stable patient identity,
-  a tuple of `DiagnosisCode(system, code)`, and selected text. No reference label or
+  a tuple of `DiagnosisCode(system, code)`, selected text, an optional admission ID,
+  and optional `PatientEvidence` for medications, radiology, procedures, and notes. No reference label or
   review metadata is passed to a classifier. The local prompt also omits patient ID.
 - `ReferenceLabel(patient_id, label, human_review_seconds)` is a separate reviewed
   binary outcome, with class `1` meaning AD/ADRD under the team's finalized rubric.
@@ -79,12 +80,14 @@ the ICD baseline uses diagnoses only.
    code set, prefix expansion, code normalization, or claimed clinical definition.
 2. `SingleLLM`: one integrated diagnosis/text assessment. Default decision threshold
    is `0.5` (positive when score is greater than or equal to threshold).
-3. `MultiAgent`: two sequential calls with different evidence-review perspectives;
-   the final score is their arithmetic mean. This is a minimal role ensemble,
-   not a validated debate/adjudication protocol. It uses no agent framework.
+3. `MultiAgent`: four calls for medication, radiology, procedure, and clinical-note
+   evidence. Each call receives the same diagnosis list plus its assigned evidence.
+   Scores have equal weights of 0.25. Execution is sequential by default;
+   `--parallel-agents` enables four concurrent calls when the backend supports it.
+   There is no trained combiner, Doctor adjudicator, or LLM fine-tuning.
 4. `AdaptiveAgent`: one initial assessment; scores in the inclusive default band
-   `[0.35, 0.65]` trigger the two-role ensemble. The ensemble score replaces the
-   initial score; all three calls and their costs are counted. Other cases use one
+   `[0.35, 0.65]` trigger the four-specialist ensemble. The ensemble score replaces the
+   initial score; all five calls and their costs are counted. Other cases use one
    call. `expensive_client` optionally selects a separately approved larger model.
 
 The prompts, aggregation rule, thresholds, and ambiguity band are **placeholders
@@ -156,10 +159,13 @@ explicitly select the reviewed subset and report that selection; for final test
 evaluation, resolve labels under the agreed adjudication policy before running.
 
 The loader preserves `subject_id`, `hadm_id`, and the existing discharge `text`.
+`Patient.admission_id` carries the selected admission through diagnosis recovery.
 It does not rerun the notebook, select a new encounter, append reviewer reasoning,
-or copy any input files. Only discharge text is currently passed as clinical text;
-radiology, medication, and other structured features require a separately agreed
-input design. Source clinical text still needs review under the observation policy.
+or copy any input files. The development loader initially supplies discharge text. The real-data runner
+attaches the mapped specialist exports by both patient and admission.
+`SingleLLM` reads all that evidence in one prompt; `MultiAgent` separates it into
+four prompts; `AdaptiveAgent` uses the same enriched patient for both stages.
+Source clinical text still needs review under the observation policy.
 
 The notebook builds `all_icd_codes` as a pipe-separated list, dropping ICD version.
 Consequently, the export alone cannot construct versioned diagnosis inputs. Supply
@@ -225,6 +231,14 @@ approved model revision/weights, and the patient cohort manifest in approved
 experiment storage. Use the same Python version for strict sampler replay.
 `ExperimentResult` holds patient-level predictions in memory; no patient-level
 files are written automatically. Do not print or commit that object.
+
+## Running the integrated workflow
+
+See [docs/RUNBOOK.md](docs/RUNBOOK.md) for baseline and full-model commands,
+required source mappings, and presentation-ready statements about the method.
+`run_experiment.py` remains synthetic-only. `run_real_experiment.py` uses approved
+local files and requires explicit model approval for LLM evaluation. A successful
+synthetic run verifies software behavior, not clinical accuracy.
 
 ## Evaluation conventions
 

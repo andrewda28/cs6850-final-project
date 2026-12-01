@@ -35,22 +35,23 @@ def test_baseline_exact_system_and_code_matching():
 
 def test_single_and_multi_use_diagnoses_and_text_and_count_costs():
     patient = Patient("synthetic-p", (SYNTHETIC_POSITIVE,), "invented text")
-    client = ScriptedClient([0.5, 0.2, 0.8])
+    client = ScriptedClient([0.5, 0.2, 0.8, 0.4, 0.6])
     single = SingleLLM(client).predict(patient)
     multi = MultiAgent(client).predict(patient)
     assert single.predicted_label == 1
     assert multi.score == pytest.approx(0.5)
-    assert multi.usage == Usage(20, 4, 2)
-    assert all(p is patient for p, _ in client.calls)
-    assert len({role for _, role in client.calls}) == 3
+    assert multi.usage == Usage(40, 8, 4)
+    assert all(p.patient_id == patient.patient_id and p.diagnoses == patient.diagnoses for p, _ in client.calls)
+    assert client.calls[-1][0].clinical_text == patient.clinical_text
+    assert len({role for _, role in client.calls}) == 5
 
 
 @pytest.mark.parametrize("initial,escalates", [(0.1, False), (0.35, True), (0.5, True), (0.65, True), (0.9, False)])
 def test_adaptive_routes_and_inclusive_boundaries(initial, escalates):
-    cheap, expensive = ScriptedClient([initial]), ScriptedClient([0.8, 0.9])
+    cheap, expensive = ScriptedClient([initial]), ScriptedClient([0.8, 0.9, 0.8, 0.9])
     prediction = AdaptiveAgent(cheap, expensive_client=expensive).predict(Patient("synthetic-p"))
-    assert prediction.usage.llm_calls == (3 if escalates else 1)
-    assert prediction.usage.input_tokens == (30 if escalates else 10)
+    assert prediction.usage.llm_calls == (5 if escalates else 1)
+    assert prediction.usage.input_tokens == (50 if escalates else 10)
     assert prediction.score == pytest.approx(0.85 if escalates else initial)
     assert prediction.route == ("single_to_multi" if escalates else "single_only")
     assert prediction.latency_seconds >= 0

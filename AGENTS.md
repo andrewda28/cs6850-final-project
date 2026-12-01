@@ -15,6 +15,16 @@ development and must be excluded from the test cohort at the patient level.
 - Preserve the shared contracts in `src/schemas.py`. Keep reference labels and
   annotation metadata separate from classifier inputs. All classifiers implement
   `src.models.base.Classifier` and return exactly one prediction per patient.
+- Keep the `predict(patient)` interface for all methods, including adaptive
+  escalation. Admission-scoped `PatientEvidence` belongs on the patient input;
+  specialist models must not require a separate positional data argument.
+- Select evidence by both patient and admission. Serialize only approved evidence
+  fields, not whole source rows or reviewer annotations. Keep the same evidence
+  available to single-LLM, multi-agent, and adaptive comparisons. Current evidence
+  scope is retrospective admission-level classification, not prospective prediction.
+- The four-specialist ensemble uses equal averaging. Adaptive escalation costs
+  one initial call plus four specialist calls. Parallel execution is optional and
+  must preserve total usage accounting; it does not imply fewer LLM calls.
 - Never silently deduplicate patients or drop missing predictions. Fail closed on
   duplicate identities, patient alignment errors, and development/test leakage.
 - Use a local seeded RNG and sorted eligible patient identities for sampling.

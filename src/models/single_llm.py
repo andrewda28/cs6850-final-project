@@ -1,6 +1,7 @@
 """Diagnosis and text assessment with one LLM call; prompt is a research scaffold."""
 
 from time import perf_counter
+from dataclasses import replace
 
 from src.llm_client import LLMClient
 from src.models.base import ScoredClassifier
@@ -14,7 +15,9 @@ class SingleLLM(ScoredClassifier):
 
     def predict(self, patient: Patient) -> Prediction:
         started = perf_counter()
-        response = self.client.score(patient, "integrated diagnosis and text review")
+        model_input = (replace(patient, clinical_text=patient.evidence.combined_text(), evidence=None)
+                       if patient.evidence is not None else patient)
+        response = self.client.score(model_input, "integrated diagnosis and text review")
         return self._prediction(patient, response.score, response.usage, started, "single")
 
     def describe(self) -> dict:

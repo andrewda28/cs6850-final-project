@@ -1,4 +1,4 @@
-# Runtime uses only the Python standard library. Test dependency:
+# Core runtime uses the standard library; tests and data/plotting scripts use:
 pytest>=8,<10
 pandas==3.1.1
 openpyxl==3.1.5
