@@ -86,11 +86,11 @@ class MultiAgent(ScoredClassifier):
 
     def predict(self, patient: Patient) -> Prediction:
         started = perf_counter()
-        medication = self._medication_agent(patient)
-        radiology = self._radiology_agent(patient)
-        procedures = self._procedure_agent(patient)
-        notes = self._notes_agent(patient)
-        responses = [medication,radiology,procedures,notes]
+        medication_score = self._medication_agent(patient)
+        radiology_score = self._radiology_agent(patient)
+        procedures_score = self._procedure_agent(patient)
+        notes_score = self._notes_agent(patient)
+        responses = [medication_score,radiology_score,procedures_score,notes_score]
         score = sum(r.score for r in responses) / len(responses)
         usage = sum((r.usage for r in responses), Usage())
         return self._prediction(patient, score, usage, started, "multi")
