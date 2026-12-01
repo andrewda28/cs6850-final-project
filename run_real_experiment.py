@@ -448,26 +448,26 @@ def main():
 
         predictions = []
 
-            for patient in patients:
+        for patient in patients:
             
-                if isinstance(model, MultiAgent):
+            if isinstance(model, MultiAgent):
             
-                    patient_fragment = find_specific_patient_data(
+                patient_fragment = find_specific_patient_data(
                         patient,
                         procedures_all,
                         radiology_all,
                         medication_all,
                         notes_all
-                    )
+                )
             
-                    prediction = model.predict(
+                prediction = model.predict(
                         patient,
                         patient_fragment
-                    )
+                )
             
-                else:
+            else:
             
-                    prediction = model.predict(patient)
+                prediction = model.predict(patient)
             
                 predictions.append(prediction)
 
