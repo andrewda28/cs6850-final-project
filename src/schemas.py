@@ -36,10 +36,33 @@ class DiagnosisCode:
 
 
 @dataclass(frozen=True)
+class PatientEvidence:
+    """Admission-scoped evidence only; no identifiers or reviewer annotations."""
+
+    medication_text: str = ""
+    radiology_text: str = ""
+    procedure_text: str = ""
+    notes_text: str = ""
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(getattr(self, name), str) for name in self.__dataclass_fields__):
+            raise ValueError("Patient evidence must contain strings")
+
+    def combined_text(self) -> str:
+        return "\n\n".join(
+            f"{title}:\n{text if text.strip() else 'No records supplied; evidence is missing.'}"
+            for title, text in (("Medications", self.medication_text), ("Radiology", self.radiology_text),
+                                ("Procedures", self.procedure_text), ("Clinical notes", self.notes_text))
+        )
+
+
+@dataclass(frozen=True)
 class Patient:
     patient_id: str
     diagnoses: tuple[DiagnosisCode, ...] = ()
     clinical_text: str = ""
+    admission_id: str | None = None
+    evidence: PatientEvidence | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         identifier(self.patient_id)
@@ -47,6 +70,10 @@ class Patient:
             raise ValueError("diagnoses must be a tuple of DiagnosisCode")
         if not isinstance(self.clinical_text, str):
             raise ValueError("clinical_text must be a string")
+        if self.admission_id is not None:
+            identifier(self.admission_id)
+        if self.evidence is not None and not isinstance(self.evidence, PatientEvidence):
+            raise ValueError("evidence must be PatientEvidence")
 
 
 @dataclass(frozen=True)

@@ -1,20 +1,23 @@
-"""Minimal role-based ensemble, not a validated clinical multi-agent protocol."""
+"""Four evidence perspectives with equal averaging; no learned weights or training."""
 
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from time import perf_counter
+from textwrap import dedent
 
 from src.llm_client import LLMClient
 from src.models.base import ScoredClassifier
-from src.schemas import Patient, Prediction, Usage
+from src.schemas import Patient, PatientEvidence, Prediction, Usage
 
 
 class MultiAgent(ScoredClassifier):
-    
-    def __init__(self, client: LLMClient, *, threshold: float = 0.5):
-        super().__init__("multi_agent", threshold)
-        self.client = client
-
-    def _medication_agent(self, patient, patient_data):
-        role = """
+    roles = (
+        "Medication Review Agent", "Radiology Review Agent",
+        "Procedure and Clinical Workup Agent", "Clinical Notes Agent",
+    )
+    # Each specialist receives diagnoses and one evidence type.
+    prompts = (
+        """
         Medication Review Agent
 
         Review medication records.
@@ -29,16 +32,8 @@ class MultiAgent(ScoredClassifier):
         - galantamine
         - lecanemab
         - donanemab
+        """,
         """
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.medication_text
-            )
-        return self.client.score(modified_patient, role)
-
-    def _radiology_agent(self, patient, patient_data):
-        role = """
         Radiology Review Agent
 
         Review radiology findings for evidence of
@@ -49,17 +44,8 @@ class MultiAgent(ScoredClassifier):
         - temporal lobe atrophy
         - cerebral volume loss
         - chronic microvascular disease
+        """,
         """
-
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.radiology_text
-            )
-        return self.client.score(modified_patient,role)
-
-    def _procedure_agent(self, patient, patient_data):
-        role = """
         Procedure and Clinical Workup Agent
 
         Review procedures and diagnostic workups.
@@ -73,17 +59,8 @@ class MultiAgent(ScoredClassifier):
         - cognitive testing
         - evidence of functional decline
         Distinguish chronic cognitive impairment from isolated acute delirium.
+        """,
         """
-
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.procedure_text
-            )
-        return self.client.score(modified_patient,role)
-
-    def _notes_agent(self, patient, patient_data):
-        role = """
         Clinical Notes Agent
 
         Review clinician documentation.
@@ -94,27 +71,45 @@ class MultiAgent(ScoredClassifier):
         - caregiver concerns
         - impaired daily functioning
         - progressive cognitive decline
-        """
+        """,
+    )
+    evidence_fields = ("medication_text", "radiology_text", "procedure_text", "notes_text")
 
-        modified_patient = Patient(
-            patient_id=patient.patient_id,
-            diagnoses=patient.diagnoses,
-            clinical_text=patient_data.notes_text
-            )
-        return self.client.score(modified_patient,role)
+    def __init__(self, client: LLMClient, *, threshold: float = 0.5, parallel: bool = False):
+        super().__init__("multi_agent", threshold)
+        self.client = client
+        self.parallel = parallel
 
-
-    def predict(self, patient: Patient, patient_data) -> Prediction:
+    def predict(self, patient: Patient) -> Prediction:
         started = perf_counter()
-        medication_score = self._medication_agent(patient, patient_data)
-        radiology_score = self._radiology_agent(patient, patient_data)
-        procedures_score = self._procedure_agent(patient, patient_data)
-        notes_score = self._notes_agent(patient, patient_data)
-        responses = [medication_score,radiology_score,procedures_score,notes_score]
-        score = sum(r.score for r in responses) / len(responses)
-        usage = sum((r.usage for r in responses), Usage())
+        evidence = patient.evidence or PatientEvidence(notes_text=patient.clinical_text)
+
+        def assess(item):
+            role, field_name = item
+            text = getattr(evidence, field_name)
+            model_input = replace(patient, clinical_text=text or "No records supplied for this evidence type.",
+                                  evidence=None)
+            perspective = (
+                f"{dedent(role).strip()}. Review only the supplied diagnoses and this evidence type. "
+                "Assess support for and against AD/ADRD. Missing records are not evidence of absence. "
+                "Do not invent observations. Distinguish documented findings from uncertain inference."
+            )
+            return self.client.score(model_input, perspective)
+
+        tasks = tuple(zip(self.prompts, self.evidence_fields))
+        if self.parallel:
+            with ThreadPoolExecutor(max_workers=len(tasks)) as executor:
+                responses = list(executor.map(assess, tasks))
+        else:
+            responses = [assess(task) for task in tasks]
+        score = sum(response.score for response in responses) / len(responses)
+        usage = sum((response.usage for response in responses), Usage())
         return self._prediction(patient, score, usage, started, "multi")
 
     def describe(self) -> dict:
-        return {"name": self.name, "threshold": self.threshold, "roles": list(self.roles),
-                "aggregation": "arithmetic_mean", "client": self.client.describe()}
+        return {
+            "name": self.name, "threshold": self.threshold, "roles": list(self.roles),
+            "aggregation": "arithmetic_mean", "weights": [0.25] * len(self.roles),
+            "execution": "parallel" if self.parallel else "sequential",
+            "prompt_version": "four-evidence-v1", "client": self.client.describe(),
+        }

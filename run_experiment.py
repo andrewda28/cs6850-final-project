@@ -20,6 +20,7 @@ def main() -> None:
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--ambiguity-lower", type=float, default=0.35)
     parser.add_argument("--ambiguity-upper", type=float, default=0.65)
+    parser.add_argument("--parallel-agents", action="store_true")
     args = parser.parse_args()
     if args.backend == "local" and not args.local_model:
         parser.error("--local-model is required for the local backend")
@@ -30,8 +31,10 @@ def main() -> None:
     patients, labels = synthetic_dataset()
     models = [
         ICDBaseline(frozenset({SYNTHETIC_POSITIVE}), code_set_version="synthetic-demo-v1"),
-        SingleLLM(client, threshold=args.threshold), MultiAgent(client, threshold=args.threshold),
-        AdaptiveAgent(client, lower=args.ambiguity_lower, upper=args.ambiguity_upper, threshold=args.threshold),
+        SingleLLM(client, threshold=args.threshold),
+        MultiAgent(client, threshold=args.threshold, parallel=args.parallel_agents),
+        AdaptiveAgent(client, lower=args.ambiguity_lower, upper=args.ambiguity_upper,
+                      threshold=args.threshold, parallel=args.parallel_agents),
     ]
     result = run_experiment(patients, labels, {p.patient_id for p in patients[:4]}, models,
                             size=args.size, seed=args.seed, data_version="fully-synthetic-v1")

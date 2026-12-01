@@ -11,7 +11,8 @@ from src.schemas import Patient, Prediction, probability
 
 class AdaptiveAgent(ScoredClassifier):
     def __init__(self, client: LLMClient, *, expensive_client: LLMClient | None = None,
-                 lower: float = 0.35, upper: float = 0.65, threshold: float = 0.5):
+                 lower: float = 0.35, upper: float = 0.65, threshold: float = 0.5,
+                 parallel: bool = False):
         super().__init__("adaptive_agent", threshold)
         probability(lower)
         probability(upper)
@@ -19,7 +20,8 @@ class AdaptiveAgent(ScoredClassifier):
             raise ValueError("Ambiguity band must have positive width and contain threshold")
         self.lower, self.upper = lower, upper
         self.single = SingleLLM(client, threshold=threshold)
-        self.multi = MultiAgent(expensive_client if expensive_client is not None else client, threshold=threshold)
+        self.multi = MultiAgent(expensive_client if expensive_client is not None else client,
+                                threshold=threshold, parallel=parallel)
 
     def predict(self, patient: Patient) -> Prediction:
         started = perf_counter()

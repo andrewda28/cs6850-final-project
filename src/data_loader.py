@@ -75,7 +75,8 @@ class HW1Development:
                 raise ValueError("Missing or invalid versioned diagnoses for an HW1 encounter")
             if {c.code for c in codes} != set(record.unversioned_codes):
                 raise ValueError("Versioned diagnoses do not match the exported HW1 encounter codes")
-            patients.append(Patient(record.patient_id, codes, record.clinical_text))
+            patients.append(Patient(record.patient_id, codes, record.clinical_text,
+                                    admission_id=record.admission_id))
         return tuple(patients)
 
 

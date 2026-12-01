@@ -1,79 +1,92 @@
-import pandas as pd
+"""Review one assignment file interactively in the approved data environment."""
+
+import argparse
+import shutil
 import time
 from pathlib import Path
-import shutil
 
-path = Path("data/processed/review_assignments/conrad_review.csv")
+import pandas as pd
 
-df = pd.read_csv(path, dtype=str, keep_default_na=False)
 
-backup = path.with_suffix(".csv.bak")
-if not backup.exists():
-    shutil.copy2(path, backup)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Review an assigned patient file")
+    parser.add_argument("path", type=Path, help="Your assigned review CSV")
+    args = parser.parse_args(argv)
+    path = args.path
 
-for i, row in df.iterrows():
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
 
-    if (
-        row["human_label"] in ["0", "1", "-1"]
-        and row["reasoning"].strip()
-        and row["review_seconds"].strip()
-    ):
-        continue
+    backup = path.with_suffix(".csv.bak")
+    if not backup.exists():
+        shutil.copy2(path, backup)
 
-    print("\n" + "=" * 70)
-    print(f"PATIENT {i + 1} OF {len(df)}")
-    print("Review ID:", row["review_id"])
-    print("Age:", row["admit_age"])
-    print("=" * 70)
+    for i, row in df.iterrows():
 
-    start = time.monotonic()
+        if (
+            row["human_label"] in ["0", "1", "-1"]
+            and row["reasoning"].strip()
+            and row["review_seconds"].strip()
+        ):
+            continue
 
-    print("\nCLINICAL NOTES:\n")
-    print(row["text"])
+        print("\n" + "=" * 70)
+        print(f"PATIENT {i + 1} OF {len(df)}")
+        print("Review ID:", row["review_id"])
+        print("Age:", row["admit_age"])
+        print("=" * 70)
 
-    print("\nRADIOLOGY NOTES:\n")
-    print(row["radiology_notes"])
+        start = time.monotonic()
 
-    print("\nMEDICATIONS:")
+        print("\nCLINICAL NOTES:\n")
+        print(row["text"])
 
-    for med in [
-        "denepezil", "memantine", "tacrine",
-        "rivastigmine", "galantamine"
-    ]:
-        print(f"{med}: {row[med]}")
+        print("\nRADIOLOGY NOTES:\n")
+        print(row["radiology_notes"])
 
-    print("\n1 = AD/ADRD present")
-    print("0 = AD/ADRD not identified")
-    print("-1 = Uncertain")
-    print("q = Quit and resume later")
+        print("\nMEDICATIONS:")
 
-    while True:
-        label = input("\nEnter label: ").strip()
+        for med in [
+            "denepezil", "memantine", "tacrine",
+            "rivastigmine", "galantamine"
+        ]:
+            print(f"{med}: {row[med]}")
 
-        if label.lower() == "q":
-            print("Previous reviews saved.")
-            raise SystemExit
+        print("\n1 = AD/ADRD present")
+        print("0 = AD/ADRD not identified")
+        print("-1 = Uncertain")
+        print("q = Quit and resume later")
 
-        if label in ["1", "0", "-1"]:
-            break
+        while True:
+            label = input("\nEnter label: ").strip()
 
-        print("Please enter 1, 0, -1, or q.")
+            if label.lower() == "q":
+                print("Previous reviews saved.")
+                raise SystemExit
 
-    reasoning = ""
-    while not reasoning:
-        reasoning = input("Brief reasoning: ").strip()
+            if label in ["1", "0", "-1"]:
+                break
 
-    seconds = round(time.monotonic() - start)
+            print("Please enter 1, 0, -1, or q.")
 
-    df.at[i, "human_label"] = label
-    df.at[i, "reasoning"] = reasoning
-    df.at[i, "review_seconds"] = str(seconds)
+        reasoning = ""
+        while not reasoning:
+            reasoning = input("Brief reasoning: ").strip()
 
-    temp = path.with_suffix(".tmp")
-    df.to_csv(temp, index=False)
-    temp.replace(path)
+        seconds = round(time.monotonic() - start)
 
-    print(f"\nReview saved! Time: {seconds} seconds.")
+        df.at[i, "human_label"] = label
+        df.at[i, "reasoning"] = reasoning
+        df.at[i, "review_seconds"] = str(seconds)
 
-print("\nALL REVIEWS COMPLETE")
-print(df["human_label"].value_counts())
+        temp = path.with_suffix(".tmp")
+        df.to_csv(temp, index=False)
+        temp.replace(path)
+
+        print(f"\nReview saved! Time: {seconds} seconds.")
+
+    print("\nALL REVIEWS COMPLETE")
+    print(df["human_label"].value_counts())
+
+
+if __name__ == "__main__":
+    main()
