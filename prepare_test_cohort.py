@@ -43,7 +43,6 @@ def prepare_test_cohort(
         if df["subject_id"].duplicated().any():
             raise ValueError("Duplicate patient identifiers")
 
-    # Remove development patients
     positive = positive[
         ~positive["subject_id"].isin(excluded_ids)
     ].copy()
@@ -52,7 +51,6 @@ def prepare_test_cohort(
         ~negative["subject_id"].isin(excluded_ids)
     ].copy()
 
-    # Remove patients appearing in both source groups
     overlap = (
         set(positive["subject_id"])
         & set(negative["subject_id"])
@@ -66,7 +64,6 @@ def prepare_test_cohort(
         ~negative["subject_id"].isin(overlap)
     ]
 
-    # Require usable clinical notes and diagnoses
     def valid_records(df):
 
         mask = pd.Series(True, index=df.index)
@@ -88,7 +85,6 @@ def prepare_test_cohort(
     if min(len(positive), len(negative)) < size_per_group:
         raise ValueError("Insufficient eligible patients")
 
-    # Reproducible sampling
     positive_sample = positive.sort_values(
         "subject_id"
     ).sample(n=size_per_group, random_state=seed)
@@ -115,7 +111,6 @@ def prepare_test_cohort(
         random_state=seed
     ).reset_index(drop=True)
 
-    # Validate no leakage
     if set(cohort["subject_id"]) & excluded_ids:
         raise ValueError("Development data leakage")
 

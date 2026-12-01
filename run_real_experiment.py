@@ -1,457 +1,210 @@
+"""Evaluate frozen cohorts in the approved environment and write aggregate JSON."""
 
 import argparse
+import csv
 import json
+import platform
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-import pandas as pd
-
-from build_icd_code_set import build_icd_code_set
-from recover_icd_versions import recover_icd_versions
-
-from src.data_loader import HUMAN_LABEL_COLUMN
-from src.schemas import ReferenceLabel
+from recover_icd_versions import resolve_diagnoses
+from src.data_loader import HUMAN_LABEL_COLUMN, load_hw1
+from src.evaluate_cohort import load_independent
 from src.evaluation import evaluate
-from src.llm_client import LocalConfig, create_client
+from src.evidence import EvidenceSources, csv_rows, enrich_patients
+from src.evidence_policy import POLICIES, prepare_evidence
+from src.llm_client import LocalClient, LocalConfig
+from src.models import AdaptiveAgent, ICDBaseline, MultiAgent, SingleLLM
+from src.validation import require_same_patients
 
-from src.models import (
-    ICDBaseline,
-    SingleLLM,
-    MultiAgent,
-    AdaptiveAgent
-)
+DEFAULT_COHORT_DIR = Path("data/processed")
 
 
-def load_test_patients(diagnosis_file):
-
-    base = Path("data/processed")
-
-    cohort = pd.read_csv(
-        base / "test_cohort.csv",
-        dtype=str,
-        keep_default_na=False
-    )
-
-    labels = pd.read_csv(
-        base / "test_reference_labels.csv",
-        dtype=str,
-        keep_default_na=False
-    )
-
-    exclusions = pd.read_csv(
-        base / "development_exclusions.csv",
-        dtype=str
-    )
-
-    if len(cohort) != 50 or len(labels) != 50:
-        raise ValueError("Expected 50 reviewed patients")
-
-    if cohort["subject_id"].duplicated().any():
-        raise ValueError("Duplicate test patients")
-
-    if set(cohort["subject_id"]) & set(exclusions["subject_id"]):
-        raise ValueError("Development data leakage")
-
-    keys = ["subject_id", "hadm_id"]
-
-    cohort_keys = set(map(tuple, cohort[keys].values))
-    label_keys = set(map(tuple, labels[keys].values))
-
-    if cohort_keys != label_keys:
-        raise ValueError("Test cohort and labels do not match")
-
-    if not labels["human_label"].isin(["0", "1", "-1"]).all():
-        raise ValueError("Invalid human labels")
-
-    cohort = cohort.drop(
-        columns=["human_label", "reviewer", "review_seconds"],
-        errors="ignore"
-    )
-
-    merged = cohort.merge(
-        labels,
-        on=keys,
-        validate="one_to_one"
-    )
-
-    merged[HUMAN_LABEL_COLUMN] = merged["human_label"]
-
-    output = base / "labeled_test_cohort.csv"
-
-    merged.to_csv(output, index=False)
-
-    patients, _ = recover_icd_versions(
-        output,
-        diagnosis_file
-    )
-
-    references = [
-        ReferenceLabel(
-            patient_id=row["subject_id"],
-            label=int(row["human_label"]),
-            human_review_seconds=float(row["review_seconds"])
-        )
-        for _, row in merged.iterrows()
-        if row["human_label"] in {"0", "1"}
-    ]
-
-    if not references:
-        raise ValueError("No binary reference labels")
-
-    if {p.patient_id for p in patients} != {
-        r.patient_id for r in references
-    }:
-        raise ValueError("Patient and reference mismatch")
-
-    print("Selected test patients:", len(merged))
-    print("Evaluable patients:", len(references))
-    print(
-        "Uncertain exclusions:",
-        len(merged) - len(references)
-    )
-
+def load_test_patients(diagnosis_file, base=DEFAULT_COHORT_DIR):
+    patients, references, _ = load_independent(diagnosis_file, base)
     return patients, references
 
 
-def load_stratified_patients(diagnosis_file):
-
-    base = Path("data/processed")
-
-    development_file = base / "stratified_development.csv"
-    test_file = base / "stratified_test.csv"
-
-    development = pd.read_csv(
-        development_file,
-        dtype=str,
-        keep_default_na=False
-    )
-
-    test = pd.read_csv(
-        test_file,
-        dtype=str,
-        keep_default_na=False
-    )
-
-    for dataset in [development, test]:
-
-        if dataset["subject_id"].duplicated().any():
-            raise ValueError("Duplicate patients detected")
-
-        if dataset["subject_id"].str.strip().eq("").any():
-            raise ValueError("Missing patient ID")
-
-        numeric_labels = pd.to_numeric(
-            dataset[HUMAN_LABEL_COLUMN],
-            errors="raise"
-        )
-
-        if not numeric_labels.isin([0, 1]).all():
-            raise ValueError("Invalid binary labels")
-
-    development_ids = set(development["subject_id"])
-    test_ids = set(test["subject_id"])
-
-    if development_ids & test_ids:
+def _load_stratified(diagnosis_file, base):
+    development_ids = set()
+    for row in csv_rows(base / "stratified_development.csv", ("subject_id", HUMAN_LABEL_COLUMN)):
+        subject = row["subject_id"].strip()
+        if not subject or subject in development_ids:
+            raise ValueError("Duplicate or missing development patient")
+        if row[HUMAN_LABEL_COLUMN].strip() not in {"0", "1", "0.0", "1.0"}:
+            raise ValueError("Invalid stratified development label")
+        development_ids.add(subject)
+    cohort = load_hw1([base / "stratified_test.csv"])
+    if development_ids & cohort.development_ids:
         raise ValueError("Development and test overlap")
+    if len(development_ids) != 203 or len(cohort.encounters) != 51 or len(cohort.references) != 51:
+        raise ValueError("Expected frozen 203/51 split with binary test labels")
+    patients, references = resolve_diagnoses(cohort, diagnosis_file)
+    return patients, references, cohort.encounters
 
-    if len(development) != 203 or len(test) != 51:
-        raise ValueError("Unexpected stratified dataset size")
 
-    patients, references = recover_icd_versions(
-        test_file,
-        diagnosis_file
-    )
-
-    if {p.patient_id for p in patients} != test_ids:
-        raise ValueError("Patient mismatch")
-
-    if {r.patient_id for r in references} != test_ids:
-        raise ValueError("Reference label mismatch")
-
-    print("\nSTRATIFIED DATASET LOADED")
-    print("Development patients:", len(development))
-    print("Test patients:", len(test))
-    print("Patient overlap:", 0)
-
+def load_stratified_patients(diagnosis_file, base=DEFAULT_COHORT_DIR):
+    patients, references, _ = _load_stratified(diagnosis_file, base)
     return patients, references
 
-def load_specific_patient_data(procedures_file, radiology_file, medication_file, notes_file):
-    procedures_all = pd.read_csv(
-        procedures_file,
-        dtype=str,
-        keep_default_na=False
-    )
 
-    radiology_all = pd.read_csv(
-        radiology_file,
-        dtype=str,
-        keep_default_na=False
-    )
+def run(args):
+    from build_icd_code_set import build_icd_code_set
 
-    medication_all = pd.read_csv(
-        medication_file,
-        dtype=str,
-        keep_default_na=False
-    )
+    client = None
+    sources = EvidenceSources()
+    if not args.baseline_only:
+        sources = EvidenceSources(**{name: getattr(args, name) for name in EvidenceSources.__dataclass_fields__})
+        client = LocalClient(LocalConfig(
+            model=args.local_model, approved=args.approved_local, base_url=args.local_url,
+            timeout_seconds=args.timeout, context_tokens=args.context_tokens,
+        ))
+    if args.prediction_export and args.prediction_export.resolve() == args.output.resolve():
+        raise ValueError("Aggregate and grading outputs must have distinct paths")
+    for path in (() if args.context_preflight else (args.output, args.prediction_export)):
+        if path is not None and (path.exists() or not path.parent.is_dir()):
+            raise ValueError("Output paths must be new files in existing private directories")
+    positive_codes = build_icd_code_set(args.excel, args.dictionary)
+    models = [ICDBaseline(positive_codes, code_set_version="hw1-adrd-sd-ccw-provisional-v1")]
+    load_cohort = _load_stratified if args.stratified else load_independent
+    patients, references, admissions = load_cohort(args.diagnoses, args.cohort_dir)
+    require_same_patients({p.patient_id for p in patients}, {r.patient_id for r in references})
+    coverage = None
+    context = None
+    if client is not None:
+        print("Loading evidence for selected admissions", flush=True)
+        patients, coverage = enrich_patients(patients, admissions, sources)
+        single = SingleLLM(client, threshold=args.threshold)
+        multi = MultiAgent(client, threshold=args.threshold)
+        models.extend([
+            single,
+            multi,
+            AdaptiveAgent(client, lower=args.ambiguity_lower, upper=args.ambiguity_upper, threshold=args.threshold),
+        ])
+        patients, context = prepare_evidence(patients, client, single, multi, policy=args.evidence_policy)
+        if args.context_preflight:
+            print(json.dumps({"modality_coverage": coverage, "evidence_policy": context},
+                             indent=2, sort_keys=True))
+        if context["after"]["distinct_patients_over_budget"]:
+            raise ExperimentError("Prompts still exceed the context budget. Use --context-preflight for aggregate sizes.")
+        if args.context_preflight:
+            return
+        print(f"Context validated for {len(patients)} patients. "
+              f"Evidence shortened for {context['patients_changed']} patients.", flush=True)
+        client.check_ready()
+    configs = {model.name: model.describe() for model in models}
+    results = {}
+    reference_review = None
+    grading = {reference.patient_id: {"human_label": reference.label} for reference in references}
+    for model in models:
+        print(f"Evaluating {model.name} on {len(patients)} patients", flush=True)
+        predictions = []
+        for index, patient in enumerate(patients, 1):
+            try:
+                prediction = model.predict(patient)
+            except (RuntimeError, ValueError):
+                raise ExperimentError(f"{model.name} failed at case {index}/{len(patients)}") from None
+            if prediction.patient_id != patient.patient_id or prediction.model_name != model.name:
+                raise ValueError("Prediction identity mismatch")
+            predictions.append(prediction)
+            if args.prediction_export:
+                grading[patient.patient_id][model.name] = prediction.predicted_label
+            if index % 10 == 0:
+                print(f"  {index}/{len(patients)} complete", flush=True)
+        result = evaluate(references, predictions)
+        reference_review = result.pop("reference_review")
+        if model.name == "adaptive_agent":
+            count = result["routes"].get("single_to_multi", 0)
+            result["escalation"] = {"count": count, "fraction": count / len(predictions)}
+        results[model.name] = result
 
-    notes_all = pd.read_csv(
-        notes_file,
-        dtype=str,
-        keep_default_na=False
-    )
-    return procedures_all, radiology_all, medication_all, notes_all
+    selected = 51 if args.stratified else 50
+    report = {
+        "schema_version": 1,
+        "python_version": platform.python_version(),
+        "data_version": "hw1-retrospective-stratified-v1" if args.stratified else "independent-test-cohort-v1",
+        "sampling": "80/20 stratified HW1 split" if args.stratified else "25 positive-enriched and 25 negative-enriched",
+        "selected_patients": selected,
+        "evaluated_patients": len(references),
+        "uncertain_exclusions": selected - len(references),
+        "models": configs,
+        "results": results,
+        "reference_review": reference_review,
+        "modality_coverage": coverage,
+        "evidence_policy": context,
+        "evidence_window": "selected admission only" if coverage is not None else None,
+    }
+    if args.stratified:
+        report.update(
+            development_patients=203, pre_split_uncertain_exclusions=33,
+            reference_source="Existing HW1 annotations", split_seed=6850,
+            prior_data_exposure="ICD baseline previously evaluated on full HW1 cohort",
+        )
+    if args.prediction_export:
+        def write_predictions(handle):
+            writer = csv.DictWriter(handle, fieldnames=["case_number", "human_label", *configs])
+            writer.writeheader()
+            for number, (_, row) in enumerate(sorted(grading.items()), 1):
+                writer.writerow({"case_number": number, **row})
+
+        write_private(args.prediction_export, write_predictions)
+    write_private(args.output, lambda handle: json.dump(report, handle, indent=2, sort_keys=True, allow_nan=False))
+    return report
+
+
+def write_private(path, write):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent) as handle:
+        write(handle)
+        handle.flush()
+        path.hardlink_to(handle.name)
 
 
 def main():
-
-    parser = argparse.ArgumentParser()
-
-    parser.add_argument(
-        "--stratified",
-        action="store_true",
-        help="Evaluate using the stratified HW1 test set"
-    )
-
-    parser.add_argument(
-        "--diagnoses",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--dictionary",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--excel",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--excel_medications",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--excel_radiology",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--excel_procedures",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--excel_notes",
-        required=True,
-        type=Path
-    )
-
-    parser.add_argument(
-        "--baseline-only",
-        action="store_true"
-    )
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stratified", action="store_true")
+    for option in ("diagnoses", "dictionary", "excel"):
+        parser.add_argument(f"--{option}", required=True, type=Path)
+    parser.add_argument("--cohort-dir", type=Path, default=DEFAULT_COHORT_DIR)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--prediction-export", type=Path, help="Optional restricted grading CSV")
+    for name in EvidenceSources.__dataclass_fields__:
+        parser.add_argument(f"--{name.replace('_', '-')}", type=Path)
+    parser.add_argument("--baseline-only", action="store_true")
     parser.add_argument("--local-model")
-
-    parser.add_argument(
-        "--local-url",
-        default="http://127.0.0.1:8000"
-    )
-
-    parser.add_argument(
-        "--approved-local",
-        action="store_true"
-    )
-
-    parser.add_argument(
-        "--threshold",
-        type=float,
-        default=0.5
-    )
-
-    parser.add_argument(
-        "--ambiguity-lower",
-        type=float,
-        default=0.35
-    )
-
-    parser.add_argument(
-        "--ambiguity-upper",
-        type=float,
-        default=0.65
-    )
-
+    parser.add_argument("--local-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--approved-local", action="store_true")
+    parser.add_argument("--context-tokens", type=int)
+    parser.add_argument("--context-preflight", action="store_true", help="Print aggregate context diagnostics without inference")
+    parser.add_argument("--evidence-policy", choices=POLICIES, default="full",
+                        help="Keep full evidence or apply a shared deterministic length bound")
+    parser.add_argument("--timeout", type=float, default=180)
+    parser.add_argument("--threshold", type=float, default=0.5)
+    parser.add_argument("--ambiguity-lower", type=float, default=0.35)
+    parser.add_argument("--ambiguity-upper", type=float, default=0.65)
     args = parser.parse_args()
+    if not args.baseline_only and not (args.local_model and args.approved_local and args.context_tokens):
+        parser.error("Full evaluation requires --local-model, --approved-local and --context-tokens")
+    if args.context_preflight and (args.baseline_only or args.output or args.prediction_export):
+        parser.error("--context-preflight requires LLM configuration and writes only to stdout")
+    if args.output is None and not args.context_preflight:
+        prefix = "stratified_" if args.stratified else "test_" if args.baseline_only else "final_"
+        suffix = "icd_baseline_results.json" if args.baseline_only else "experiment_results.json"
+        args.output = args.cohort_dir / (prefix + suffix)
+    try:
+        run(args)
+    except (OSError, ImportError, KeyError):
+        parser.exit(1, "Experiment failed reading inputs, loading dependencies, or writing output.\n")
+    except RuntimeError:
+        parser.exit(1, "Experiment failed during local model verification.\n")
+    except ValueError as exc:
+        parser.exit(1, f"Experiment failed. {exc}\n" if type(exc) is ExperimentError else
+                    "Experiment failed validation. Check cohort, source schemas, and local context settings.\n")
+    if not args.context_preflight:
+        print("Saved aggregate results")
 
-    if not args.baseline_only:
 
-        if not args.local_model or not args.approved_local:
-
-            parser.error(
-                "Full evaluation requires an approved local model"
-            )
-
-    # Load the selected evaluation dataset
-    if args.stratified:
-
-        patients, references = load_stratified_patients(
-            args.diagnoses
-        )
-
-    else:
-
-        patients, references = load_test_patients(
-            args.diagnoses
-        )
-
-    # Build the ICD diagnosis code set
-    positive_codes = build_icd_code_set(
-        args.excel,
-        args.dictionary
-    )
-
-    # Initialize the ICD baseline
-    models = [
-        ICDBaseline(
-            positive_codes,
-            code_set_version="hw1-adrd-sd-ccw-provisional-v1"
-        )
-    ]
-
-    # Initialize the LLM-based approaches
-    if not args.baseline_only:
-
-        client = create_client(
-            "local",
-            local_config=LocalConfig(
-                model=args.local_model,
-                approved=args.approved_local,
-                base_url=args.local_url
-            )
-        )
-
-        models.extend([
-            SingleLLM(
-                client,
-                threshold=args.threshold
-            ),
-            MultiAgent(
-                client,
-                threshold=args.threshold
-            ),
-            AdaptiveAgent(
-                client,
-                lower=args.ambiguity_lower,
-                upper=args.ambiguity_upper,
-                threshold=args.threshold
-            )
-        ])
-
-    # Evaluate every model on the same patients
-    results = {}
-
-    for model in models:
-
-        print(f"\nEvaluating {model.name}...")
-
-        predictions = [
-            model.predict(patient)
-            for patient in patients
-        ]
-
-        results[model.name] = evaluate(
-            references,
-            predictions
-        )
-
-    # Build the experiment report
-    report = {
-        "data_version": (
-            "hw1-retrospective-stratified-v1"
-            if args.stratified
-            else "independent-test-cohort-v1"
-        ),
-        "sampling": (
-            "80/20 stratified HW1 split"
-            if args.stratified
-            else "25 positive-enriched and 25 negative-enriched"
-        ),
-        "selected_patients": (
-            51 if args.stratified else 50
-        ),
-        "evaluated_patients": len(references),
-        "uncertain_exclusions": (
-            51 if args.stratified else 50
-        ) - len(references),
-        "models": {
-            model.name: model.describe()
-            for model in models
-        },
-        "results": results
-    }
-
-    # Include additional information for the stratified split
-    if args.stratified:
-
-        report["development_patients"] = 203
-
-        report["pre_split_uncertain_exclusions"] = 33
-
-        report["reference_source"] = (
-            "Existing HW1 annotations"
-        )
-
-        report["split_seed"] = 6850
-
-        report["prior_data_exposure"] = (
-            "ICD baseline previously evaluated on full HW1 dataset; "
-            "LLM development exposure not yet confirmed"
-        )
-
-    # Choose the appropriate output filename
-    if args.stratified:
-
-        filename = (
-            "stratified_icd_baseline_results.json"
-            if args.baseline_only
-            else "stratified_experiment_results.json"
-        )
-
-    else:
-
-        filename = (
-            "test_icd_baseline_results.json"
-            if args.baseline_only
-            else "final_experiment_results.json"
-        )
-
-    output = Path("data/processed") / filename
-
-    with open(output, "w") as f:
-
-        json.dump(
-            report,
-            f,
-            indent=2,
-            allow_nan=False
-        )
-
-    print(
-        json.dumps(
-            report,
-            indent=2,
-            allow_nan=False
-        )
-    )
-
-    print("\nSaved results:", output)
+class ExperimentError(ValueError):
+    """A diagnostic suitable for terminal output."""
 
 
 if __name__ == "__main__":

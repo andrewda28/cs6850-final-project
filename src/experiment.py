@@ -13,7 +13,6 @@ from src.validation import index_unique, require_same_patients, validate_no_leak
 
 @dataclass(frozen=True)
 class ExperimentResult:
-    # These patient-level values are restricted artifacts; keep them out of Git/logs.
     cohort_ids: tuple[str, ...]
     predictions: dict[str, tuple[Prediction, ...]]
     summary: dict

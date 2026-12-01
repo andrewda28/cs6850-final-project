@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from src.schemas import Patient, Usage, identifier, nonnegative, probability
 
 
-PROMPT_VERSION = "adrd-scaffold-v1"
+PROMPT_VERSION = "adrd-modalities-v2"
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,7 @@ class LocalConfig:
     timeout_seconds: float = 60.0
     max_tokens: int = 128
     seed: int = 0
+    context_tokens: int | None = None
 
     def __post_init__(self) -> None:
         identifier(self.model)
@@ -67,13 +68,17 @@ class LocalConfig:
             or parsed.query or parsed.fragment or parsed.path not in {"", "/"}
         ):
             raise ValueError("Backend must use an explicit loopback HTTP origin")
-        # Accessing port validates its syntax/range.
         _ = parsed.port
         nonnegative(self.timeout_seconds, "timeout_seconds")
         if self.timeout_seconds == 0:
             raise ValueError("timeout_seconds must be positive")
         if type(self.max_tokens) is not int or self.max_tokens < 1 or type(self.seed) is not int:
             raise ValueError("Invalid generation settings")
+
+        if self.context_tokens is not None and (
+            type(self.context_tokens) is not int or self.context_tokens <= self.max_tokens + 1024
+        ):
+            raise ValueError("Context window must accommodate the output and prompt overhead")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -91,12 +96,14 @@ class LocalClient:
             "backend": "approved-local", "model": self.config.model,
             "temperature": 0, "seed": self.config.seed,
             "max_tokens": self.config.max_tokens, "prompt_version": PROMPT_VERSION,
+            "context_tokens": self.config.context_tokens, "timeout_seconds": self.config.timeout_seconds,
         }
 
-    def score(self, patient: Patient, role: str) -> LLMResponse:
-        payload = {
+    def _payload(self, patient: Patient, role: str) -> dict:
+        return {
             "model": self.config.model, "temperature": 0,
             "seed": self.config.seed, "max_tokens": self.config.max_tokens,
+            "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": (
                     "Research scaffold for AD/ADRD identification. "
@@ -108,9 +115,28 @@ class LocalClient:
                 {"role": "user", "content": json.dumps({
                     "diagnoses": [{"system": d.system, "code": d.code} for d in patient.diagnoses],
                     "clinical_text": patient.clinical_text,
-                })},
+                }, ensure_ascii=False)},
             ],
         }
+
+    def context_size(self, patient: Patient, role: str) -> int:
+        """Conservative byte-based estimate including template and output reserve."""
+        messages = self._payload(patient, role)["messages"]
+        input_bytes = sum(len(message["content"].encode("utf-8")) for message in messages)
+        return input_bytes + 1024 + self.config.max_tokens
+
+    def validate_context(self, patient: Patient, role: str) -> None:
+        limit = self.config.context_tokens
+        if limit is not None and self.context_size(patient, role) > limit:
+            raise ValueError("Prompt exceeds the configured conservative context budget")
+
+    def check_ready(self) -> None:
+        self.score(Patient("synthetic-preflight", clinical_text="Invented fixture without clinical evidence."),
+                   "Synthetic JSON compatibility check")
+
+    def score(self, patient: Patient, role: str) -> LLMResponse:
+        self.validate_context(patient, role)
+        payload = self._payload(patient, role)
         request = Request(
             self.config.base_url.rstrip("/") + "/v1/chat/completions",
             data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"},
@@ -119,14 +145,16 @@ class LocalClient:
         try:
             with self._opener.open(request, timeout=self.config.timeout_seconds) as response:
                 body = json.loads(response.read())
-            score = json.loads(body["choices"][0]["message"]["content"])["score"]
+            choice = body["choices"][0]
+            if choice.get("finish_reason") not in {None, "stop"}:
+                raise ValueError("Incomplete local model response")
+            score = json.loads(choice["message"]["content"])["score"]
             probability(score)
             raw_usage = body.get("usage") or {}
             if not isinstance(raw_usage, dict):
                 raise ValueError("Invalid usage object")
             usage = Usage(raw_usage.get("prompt_tokens"), raw_usage.get("completion_tokens"), 1)
-        except (HTTPError, URLError, OSError, ValueError, KeyError, IndexError, TypeError):
-            # Do not include prompts, endpoint response bodies, or patient identifiers.
+        except (HTTPError, URLError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise RuntimeError("Local model request failed or returned an invalid response") from None
         return LLMResponse(score, usage)
 

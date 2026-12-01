@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("--backend", choices=("mock", "local"), default="mock")
     parser.add_argument("--local-model")
     parser.add_argument("--local-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--context-tokens", type=int)
     parser.add_argument("--approved-local", action="store_true", help="Acknowledge prior approval of model and environment")
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--ambiguity-lower", type=float, default=0.35)
@@ -25,7 +26,7 @@ def main() -> None:
         parser.error("--local-model is required for the local backend")
     if args.backend == "mock" and (args.local_model or args.approved_local):
         parser.error("Local model settings require --backend local")
-    config = LocalConfig(args.local_model, args.approved_local, args.local_url) if args.backend == "local" else None
+    config = LocalConfig(args.local_model, args.approved_local, args.local_url, context_tokens=args.context_tokens) if args.backend == "local" else None
     client = create_client(args.backend, local_config=config)
     patients, labels = synthetic_dataset()
     models = [

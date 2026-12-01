@@ -72,7 +72,6 @@ def evaluate(labels: Iterable[ReferenceLabel], predictions: Iterable[Prediction]
             "predictions_with_unknown_output_tokens": sum(p.usage.output_tokens is None for p in predicted.values()),
             "predictions_with_unknown_review_effort": sum(p.usage.human_review_seconds is None for p in predicted.values()),
         },
-        # Shared cohort annotation cost, never add this once per model.
         "reference_review": {
             "seconds_total": None if unknown_review else sum(t for t in review_times if t is not None),
             "patients_with_unknown_effort": unknown_review,

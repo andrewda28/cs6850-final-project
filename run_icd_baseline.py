@@ -20,31 +20,26 @@ def main():
 
     args = parser.parse_args()
 
-    # Load patients and human reference labels
     patients, references = recover_icd_versions(
         Path("data/processed/merged_hw1.csv"),
         args.diagnoses
     )
 
-    # Build the original HW1 ICD code set
     positive_codes = build_icd_code_set(
         args.excel,
         args.dictionary
     )
 
-    # Initialize the ICD baseline
     model = ICDBaseline(
         positive_codes=positive_codes,
         code_set_version="hw1-adrd-sd-ccw-provisional-v1"
     )
 
-    # Generate predictions
     predictions = [
         model.predict(patient)
         for patient in patients
     ]
 
-    # Evaluate against human labels
     results = evaluate(references, predictions)
 
     print("\nICD BASELINE DEVELOPMENT RESULTS")

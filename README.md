@@ -6,15 +6,16 @@ roles, and adaptive escalation. This repository currently contains **fully synth
 fixtures and research scaffolds only**. No MIMIC data, clinical ICD definitions,
 human-labeled HW1 records, or experimental findings are included.
 
-The approximately 200 previously human-labeled HW1 patients are for development.
+The independent evaluation excludes all previously reviewed HW1 patients from its test cohort.
 The test cohort must be sampled independently after excluding **all development
 patient identities**, then labeled by human reviewers. Freeze prompts, code sets,
 thresholds, and escalation rules before evaluating that cohort.
 
 ## Setup and quick start
 
-Python 3.11+ is required. Runtime code uses only the standard library; pytest is the
-only direct test dependency. Run commands from the repository root:
+The core models and streaming loader use Python 3.11+ and the standard library.
+The retained workbook/cohort tools and figure script use the dependencies in
+`requirements.txt`. Run commands from the repository root with the team's Python 3.13 environment:
 
 ```bash
 python3 -m venv .venv
@@ -37,6 +38,8 @@ are zero because no inference occurs. Latency is measured and will vary.
 | --- | --- |
 | `src/schemas.py` | Immutable patient, diagnosis, reference-label, prediction, and usage contracts |
 | `src/data_loader.py` | Confirmed HW1 export reader, human labels, team exclusions, and diagnosis-resolution boundary |
+| `src/evidence.py` | Streaming admission evidence joins and aggregate coverage |
+| `run_real_experiment.py` | Frozen cohort evaluation, baseline-only mode, and aggregate reports |
 | `src/synthetic.py` | Invented records and `SYNTH` codes, with no clinical meaning |
 | `src/sampling.py` | Uniform sampling without replacement after development exclusion |
 | `src/validation.py` | Duplicate, alignment, and development/test leakage checks |
@@ -49,7 +52,7 @@ are zero because no inference occurs. Latency is measured and will vary.
 
 These are **internal application schemas, not MIMIC schemas**:
 
-- `Patient(patient_id, diagnoses, clinical_text)` carries a stable patient identity,
+- `Patient(patient_id, diagnoses, clinical_text, medication_text, radiology_text, procedure_text)` carries a stable patient identity,
   a tuple of `DiagnosisCode(system, code)`, and selected text. No reference label or
   review metadata is passed to a classifier. The local prompt also omits patient ID.
 - `ReferenceLabel(patient_id, label, human_review_seconds)` is a separate reviewed
@@ -79,19 +82,19 @@ the ICD baseline uses diagnoses only.
    code set, prefix expansion, code normalization, or claimed clinical definition.
 2. `SingleLLM`: one integrated diagnosis/text assessment. Default decision threshold
    is `0.5` (positive when score is greater than or equal to threshold).
-3. `MultiAgent`: two sequential calls with different evidence-review perspectives;
-   the final score is their arithmetic mean. This is a minimal role ensemble,
-   not a validated debate/adjudication protocol. It uses no agent framework.
-4. `AdaptiveAgent`: one initial assessment; scores in the inclusive default band
-   `[0.35, 0.65]` trigger the two-role ensemble. The ensemble score replaces the
-   initial score; all three calls and their costs are counted. Other cases use one
-   call. `expensive_client` optionally selects a separately approved larger model.
+3. `MultiAgent` runs four sequential specialist roles when their evidence is present.
+   Each role receives the same versioned diagnoses and only its own modality.
+   The arithmetic mean of available specialist scores is the final score.
+   If every text modality is empty, one diagnosis-only LLM call supplies the score.
+4. `AdaptiveAgent` starts with the integrated assessment. The inclusive
+   default band `[0.35, 0.65]` triggers the specialist workflow, whose score
+   replaces the initial score. Runtime and usage include both stages.
 
-The prompts, aggregation rule, thresholds, and ambiguity band are **placeholders
-to tune on development patients**, not clinical recommendations. The band is a
-score heuristic, not a statistically validated uncertainty estimate. The current
-workflows do not perform human adjudication; prediction review effort is zero.
-Future human-reviewed workflows should record actual effort in `Usage`.
+The assignment leaves aggregation open. The team planning document mentions a
+doctor making the final decision. This implementation retains arithmetic averaging.
+Freeze the prompts, thresholds and routing before evaluation. Scores are model
+judgments in `[0,1]`, and the routing band is a score heuristic. These workflows
+have zero human prediction-review effort. Reference review effort is shared.
 
 ## Approved local LLM backend
 
@@ -112,7 +115,7 @@ There is no remote-cloud backend. A loopback endpoint alone cannot establish how
 server processes data; the team must verify its configuration and logging policy.
 
 The expected server contract is `POST /v1/chat/completions`, accepting `model`,
-`messages`, `temperature`, `seed`, and `max_tokens`. It must return
+`messages`, `temperature`, `seed`, `max_tokens`, and JSON-object `response_format`. It must return
 `choices[0].message.content` containing only JSON like `{"score": 0.7}`. Optional
 `usage.prompt_tokens` and `usage.completion_tokens` are tracked; absent counts stay
 unknown. Check this contract against the approved backend before connecting HW1.
@@ -123,6 +126,129 @@ Use `LocalConfig` and `create_client("local", local_config=...)` in Python for
 configuration. Client failures and malformed scores fail the run with a generic
 error, without logging prompt or response bodies. Failed runs do not produce a
 partial comparative report; their incurred cost is not currently persisted.
+
+### Ollama on Apple Silicon
+
+A starting configuration for 16 GB unified memory is the 1.9 GB
+`qwen2.5:3b-instruct` quantized model with one server request at a time.
+Memory usage includes the context cache and must be checked on the target Mac.
+[Homebrew formula](https://formulae.brew.sh/formula/ollama) ·
+[Model listing](https://ollama.com/library/qwen2.5:3b-instruct) ·
+[Ollama context settings](https://docs.ollama.com/context-length)
+
+In the first terminal install and start Ollama with cloud features disabled.
+[Ollama local-only settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+
+```bash
+brew install ollama
+OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 OLLAMA_NUM_PARALLEL=1 ollama serve
+```
+
+In a second terminal configure the model and exercise the actual JSON adapter
+with synthetic records. [Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility#setting-the-local-context-size)
+
+```bash
+source .venv/bin/activate
+ollama pull qwen2.5:3b-instruct
+model_config=$(mktemp)
+printf 'FROM qwen2.5:3b-instruct\nPARAMETER num_ctx 32768\n' > "$model_config"
+ollama create adrd-qwen-32k -f "$model_config"
+python run_experiment.py --size 12 --seed 6850 --backend local \
+  --local-model adrd-qwen-32k --local-url http://127.0.0.1:11434 \
+  --context-tokens 32768 --approved-local
+ollama ps
+```
+
+Check the effective context shown by Ollama against the client flag. For the
+documented byte-based tokenizer, the runner uses a conservative comparison of
+serialized prompt UTF-8 bytes, 1,024 tokens of overhead and 128 output tokens
+against the configured context. It checks every integrated and specialist prompt
+before running the cohort and fails on oversize inputs. The guard can reject
+inputs that would fit after exact tokenization. It relies on the operator to
+verify the server setting and tokenizer. If the cohort exceeds the limit, choose
+and freeze a supported context or the shared evidence policy below before
+proceeding. The current Ollama Qwen2.5 3B tag declares a 32K context. Keep
+`adrd-qwen-32k` at 32768 for this comparison. [Ollama model tags](https://ollama.com/library/qwen2.5/tags)
+
+Use `--context-preflight --evidence-policy bounded` with the full run's input,
+model, and context options. Omit `--output` and `--prediction-export`.
+This preflight makes no requests to the model server and prints before/after
+prompt counts and size ranges by category, distinct affected patient counts,
+and aggregate reductions by modality. Sizes are byte-based estimates including
+the template and generation reserves. The default `--evidence-policy full`
+keeps all evidence and fails if any prompt exceeds the limit.
+
+The opt-in `bounded` policy leaves fitting patients untouched, preserves diagnoses
+and all present modalities, and shares the integrated budget across modalities,
+redistributing capacity from short modalities. Each specialist also has its own
+prompt limit. The policy favors cognition-related passages in notes and radiology,
+including negated mentions, then opening and closing passages and passages in
+source order. It preserves source order in the selected text. This is a
+deterministic length heuristic, with no test labels or model calls used for
+selection. Relevant context may still be omitted. All three LLM workflows use
+the same selected evidence. The report records the policy version, prompt size
+summaries, and per-modality net UTF-8 bytes removed. Inference still checks each
+actual prompt against the configured window.
+
+### Run the frozen retrospective cohort
+
+Run from the repository root inside the approved environment. This example uses
+the existing 203/51 stratified files and the uncompressed diagnosis dictionary.
+Use separate output filenames for each frozen run. The ICD code builder expands
+the HW1 prefixes through the source dictionary, after which the baseline matches
+versioned codes exactly. Verify dictionary completeness and unmatched prefixes
+in the approved environment before claiming HW1 reproduction.
+
+```bash
+source .venv/bin/activate
+adrd_root="$HOME/Desktop/SYSEN5650/data_hf_ad"
+mimic_root="$adrd_root/mimic-iv-3.1"
+mkdir -p outputs/adrd
+python run_real_experiment.py --stratified --baseline-only \
+  --cohort-dir data/processed --diagnoses "$mimic_root/hosp/diagnoses_icd.csv.gz" \
+  --dictionary "$mimic_root/hosp/d_icd_diagnoses.csv" --excel "$adrd_root/adrd_dx.xlsx" \
+  --output outputs/adrd/stratified_baseline.json
+
+python run_real_experiment.py --stratified \
+  --cohort-dir data/processed --diagnoses "$mimic_root/hosp/diagnoses_icd.csv.gz" \
+  --dictionary "$mimic_root/hosp/d_icd_diagnoses.csv" --excel "$adrd_root/adrd_dx.xlsx" \
+  --medications "$mimic_root/hosp/prescriptions.csv.gz" \
+  --radiology "$mimic_root/note/radiology.csv.gz" \
+  --notes "$mimic_root/note/discharge.csv.gz" \
+  --local-model adrd-qwen-32k --local-url http://127.0.0.1:11434 \
+  --context-tokens 32768 --approved-local --evidence-policy bounded \
+  --output outputs/adrd/stratified_all.json
+
+python visualize_results.py --results outputs/adrd/stratified_all.json \
+  --output outputs/adrd/figures
+```
+
+Each source table is streamed and matched on both `subject_id` and `hadm_id`.
+Only the cohort's selected admission contributes evidence. Supplying `--notes`
+uses discharge source text for the entire run. Omitting it uses the cohort export
+text. Notes without an admission link are excluded. Optional `--radiology-detail`
+and `--discharge-detail` attach detail fields by note ID and subject when those
+fields are part of the frozen protocol. Use `--procedures` if the versioned hospital
+billing procedure table becomes available. The report records unavailable
+modalities and the number of patients with evidence in each supplied modality.
+[MIMIC-IV procedure table](https://mimic.mit.edu/docs/iv/modules/hosp/procedures_icd.html)
+
+The 51-case split reuses existing annotations and was exposed to earlier baseline
+evaluation. It supports a retrospective comparison with shared labels and
+evidence. Label visibility, ICD enrichment, and full-admission evidence limit
+claims about independent validation, generalization, and early detection.
+For the separately reviewed cohort, omit `--stratified` and supply
+`test_cohort.csv`, `test_reference_labels.csv`, and the complete
+`development_exclusions.csv` under `--cohort-dir`. That workflow evaluates the
+binary-labeled subset and reports the number of uncertain exclusions.
+
+The default output contains aggregate JSON. The opt-in
+`--prediction-export outputs/adrd/grading_predictions.csv` writes the assignment's
+aligned per-case ground-truth and predicted labels with case numbers. Handle that
+file as restricted and use only an institutionally approved submission channel.
+The runner publishes complete output files and stops if any case fails. It has
+no patient-level resume or retry. Measured latency varies across runs and
+excludes the shared evidence load and synthetic compatibility request.
 
 ## Loading HW1 development exports
 

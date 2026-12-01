@@ -27,7 +27,6 @@ def stratified_split():
     if df["subject_id"].duplicated().any():
         raise ValueError("Duplicate patients found")
 
-    # Keep only positive and negative labels
     binary = df[
         df[HUMAN_LABEL_COLUMN].isin([0, 1])
     ].copy()
@@ -40,7 +39,6 @@ def stratified_split():
         binary[HUMAN_LABEL_COLUMN] == 0
     ].sort_values("subject_id")
 
-    # Sample 20% from each class
     test_positive = positive.sample(
         frac=TEST_FRACTION,
         random_state=SEED

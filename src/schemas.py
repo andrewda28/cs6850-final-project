@@ -40,20 +40,35 @@ class Patient:
     patient_id: str
     diagnoses: tuple[DiagnosisCode, ...] = ()
     clinical_text: str = ""
+    medication_text: str = ""
+    radiology_text: str = ""
+    procedure_text: str = ""
 
     def __post_init__(self) -> None:
         identifier(self.patient_id)
-        if not isinstance(self.diagnoses, tuple) or not all(isinstance(c, DiagnosisCode) for c in self.diagnoses):
-            raise ValueError("diagnoses must be a tuple of DiagnosisCode")
-        if not isinstance(self.clinical_text, str):
-            raise ValueError("clinical_text must be a string")
+
+        if not isinstance(self.diagnoses, tuple) or not all(
+            isinstance(c, DiagnosisCode)
+            for c in self.diagnoses
+        ):
+            raise ValueError(
+                "diagnoses must be a tuple of DiagnosisCode"
+            )
+
+        for name in (
+            "clinical_text",
+            "medication_text",
+            "radiology_text",
+            "procedure_text",
+        ):
+            if not isinstance(getattr(self, name), str):
+                raise ValueError(f"{name} must be a string")
 
 
 @dataclass(frozen=True)
 class ReferenceLabel:
     patient_id: str
     label: int
-    # None means not recorded; zero means explicitly no effort.
     human_review_seconds: float | None = None
 
     def __post_init__(self) -> None:
