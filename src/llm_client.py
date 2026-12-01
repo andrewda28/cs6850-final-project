@@ -119,13 +119,18 @@ class LocalClient:
         try:
             with self._opener.open(request, timeout=self.config.timeout_seconds) as response:
                 body = json.loads(response.read())
-            score = json.loads(body["choices"][0]["message"]["content"])["score"]
+            choice = body["choices"][0]
+            if choice.get("finish_reason") not in {None, "stop"}:
+                raise ValueError("Incomplete local model response")
+            score = json.loads(choice["message"]["content"])["score"]
             probability(score)
-            raw_usage = body.get("usage") or {}
+            raw_usage = body.get("usage")
+            if raw_usage is None:
+                raw_usage = {}
             if not isinstance(raw_usage, dict):
                 raise ValueError("Invalid usage object")
             usage = Usage(raw_usage.get("prompt_tokens"), raw_usage.get("completion_tokens"), 1)
-        except (HTTPError, URLError, OSError, ValueError, KeyError, IndexError, TypeError):
+        except (HTTPError, URLError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             # Do not include prompts, endpoint response bodies, or patient identifiers.
             raise RuntimeError("Local model request failed or returned an invalid response") from None
         return LLMResponse(score, usage)

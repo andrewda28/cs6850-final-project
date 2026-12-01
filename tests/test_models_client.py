@@ -118,6 +118,7 @@ def test_local_serialization_and_unknown_usage_without_network():
 
 @pytest.mark.parametrize("body", [local_response("not JSON"), local_response('{"score": 3}'),
                                  local_response('{"score": true}'), {},
+                                 None, [], local_response(usage=[]), local_response(usage=False),
                                  local_response(usage=["invalid-usage"]),
                                  local_response(usage={"prompt_tokens": -1}), URLError("secret-response")])
 def test_invalid_responses_fail_without_exposing_response_body(body):
@@ -126,3 +127,13 @@ def test_invalid_responses_fail_without_exposing_response_body(body):
     with pytest.raises(RuntimeError) as error:
         client.score(Patient("synthetic-secret-id"), "test")
     assert "secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "content_filter", "tool_calls"])
+def test_incomplete_local_response_is_rejected(finish_reason):
+    client = LocalClient(LocalConfig("synthetic-model", approved=True))
+    body = local_response()
+    body["choices"][0]["finish_reason"] = finish_reason
+    client._opener = FakeOpener(body)
+    with pytest.raises(RuntimeError, match="invalid response"):
+        client.score(Patient("synthetic-p"), "test")

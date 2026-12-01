@@ -15,7 +15,7 @@ class MultiAgent(ScoredClassifier):
         "Medication Review Agent", "Radiology Review Agent",
         "Procedure and Clinical Workup Agent", "Clinical Notes Agent",
     )
-    # Preserve the team-authored specialist prompts; these remain research heuristics.
+    # Each specialist receives diagnoses and one evidence type.
     prompts = (
         """
         Medication Review Agent

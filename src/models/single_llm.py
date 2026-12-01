@@ -1,4 +1,4 @@
-"""Diagnosis and text assessment with one LLM call; prompt is a research scaffold."""
+"""Assess diagnoses and all available evidence in one LLM call."""
 
 from time import perf_counter
 from dataclasses import replace

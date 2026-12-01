@@ -1,4 +1,4 @@
-# Running the repaired four-model workflow
+# Running the four-model experiment
 
 The code supports an ICD baseline, one LLM call, four specialist LLM calls, and
 adaptive escalation. These are inference workflows using an existing model.

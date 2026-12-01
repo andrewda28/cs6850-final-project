@@ -19,6 +19,10 @@ def stratified_split():
         keep_default_na=False
     )
 
+    df["subject_id"] = df["subject_id"].str.strip()
+    if df["subject_id"].eq("").any():
+        raise ValueError("Missing patient identifier")
+
     df[HUMAN_LABEL_COLUMN] = pd.to_numeric(
         df[HUMAN_LABEL_COLUMN],
         errors="raise"
@@ -73,7 +77,10 @@ def stratified_split():
     if overlap:
         raise ValueError("Patient overlap detected")
 
-    assert len(development) + len(test) == len(binary)
+    if development.empty or test.empty:
+        raise ValueError("Stratified development and test sets must be nonempty")
+    if len(development) + len(test) != len(binary):
+        raise ValueError("Split does not account for every binary-labeled patient")
 
     development.to_csv(
         DATA_DIR / "stratified_development.csv",
