@@ -12,17 +12,24 @@ def prepare_test_cohort(
     seed=6850
 ):
 
-    if size_per_group < 1:
+    if type(size_per_group) is not int or size_per_group < 1:
         raise ValueError("Sample size must be positive")
+    if type(seed) is not int:
+        raise ValueError("Seed must be an integer")
 
-    positive = pd.read_csv(positive_file, dtype=str)
-    negative = pd.read_csv(negative_file, dtype=str)
+    positive = pd.read_csv(positive_file, dtype=str, keep_default_na=False, skip_blank_lines=False)
+    negative = pd.read_csv(negative_file, dtype=str, keep_default_na=False, skip_blank_lines=False)
 
     exclusions = pd.read_csv(
         exclusion_file,
-        dtype=str
+        dtype=str, keep_default_na=False, skip_blank_lines=False
     )
 
+    if "subject_id" not in exclusions:
+        raise ValueError("Missing development exclusion identifiers")
+    exclusions["subject_id"] = exclusions["subject_id"].str.strip()
+    if exclusions["subject_id"].eq("").any():
+        raise ValueError("Missing development exclusion identifier")
     excluded_ids = set(exclusions["subject_id"])
 
     required = {
@@ -37,12 +44,16 @@ def prepare_test_cohort(
         if not required.issubset(df.columns):
             raise ValueError("Missing required columns")
 
-        if df["subject_id"].isna().any():
+        for column in ("subject_id", "hadm_id"):
+            df[column] = df[column].str.strip()
+
+        if df["subject_id"].eq("").any():
             raise ValueError("Missing patient identifiers")
 
         if df["subject_id"].duplicated().any():
             raise ValueError("Duplicate patient identifiers")
 
+    # Remove development patients
     positive = positive[
         ~positive["subject_id"].isin(excluded_ids)
     ].copy()
@@ -51,6 +62,7 @@ def prepare_test_cohort(
         ~negative["subject_id"].isin(excluded_ids)
     ].copy()
 
+    # Remove patients appearing in both source groups
     overlap = (
         set(positive["subject_id"])
         & set(negative["subject_id"])
@@ -64,6 +76,7 @@ def prepare_test_cohort(
         ~negative["subject_id"].isin(overlap)
     ]
 
+    # Require usable clinical notes and diagnoses
     def valid_records(df):
 
         mask = pd.Series(True, index=df.index)
@@ -85,6 +98,7 @@ def prepare_test_cohort(
     if min(len(positive), len(negative)) < size_per_group:
         raise ValueError("Insufficient eligible patients")
 
+    # Reproducible sampling
     positive_sample = positive.sort_values(
         "subject_id"
     ).sample(n=size_per_group, random_state=seed)
@@ -111,6 +125,7 @@ def prepare_test_cohort(
         random_state=seed
     ).reset_index(drop=True)
 
+    # Validate no leakage
     if set(cohort["subject_id"]) & excluded_ids:
         raise ValueError("Development data leakage")
 

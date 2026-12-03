@@ -1,9 +1,15 @@
 # CS 6850: AD/ADRD identification infrastructure
 
+For the experimental audit, development-only model selection, response capture,
+and frozen evaluation commands, see [Research protocol](docs/RESEARCH_PROTOCOL.md).
+Install `requirements-research.txt` to run those optional tools and their tests.
+Synthetic validation is complete separately from any clinical rerun; no improved
+clinical results are bundled in this repository.
+
 Shared Python infrastructure for the Cornell CS 6850 final research project comparing
 ICD diagnosis-code classification, diagnosis + one LLM, diagnosis + multiple LLM
-roles, and adaptive escalation. This repository currently contains **fully synthetic
-fixtures and research scaffolds only**. No MIMIC data, clinical ICD definitions,
+roles, and adaptive escalation. This repository contains the experiment pipeline,
+optional research tools, and **fully synthetic test fixtures**. No MIMIC data, clinical ICD definitions,
 human-labeled HW1 records, or experimental findings are included.
 
 The independent evaluation excludes all previously reviewed HW1 patients from its test cohort.
@@ -48,6 +54,8 @@ are zero because no inference occurs. Latency is measured and will vary.
 | `src/evaluation.py` | Metrics, confusion matrix, latency, usage, and review effort |
 | `src/experiment.py` | Cohort selection, model execution, validation, and aggregate report |
 | `run_experiment.py` | Synthetic-only command-line entry point |
+| `run_research_inference.py` | Private local inference capture and execution of a frozen selected policy |
+| `run_research.py`, `src/research/` | Data audit, development-only selection, extended evaluation, and figures |
 | `tests/` | Synthetic unit and integration tests; no model server or source data needed |
 
 These are **internal application schemas, not MIMIC schemas**:
