@@ -22,9 +22,22 @@ from src.research.selection import Candidate, FittedCandidate, nested_select
 
 
 def metadata():
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True).stdout
-    return {"commit": commit, "working_tree_dirty": bool(dirty),
+    root = Path(__file__).resolve().parent
+    commit, dirty = None, None
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True)
+        # An extracted source archive may sit inside an unrelated Git checkout.
+        if top.returncode == 0 and Path(top.stdout.strip()).resolve() == root:
+            revision = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                      capture_output=True, text=True)
+            status = subprocess.run(["git", "-C", str(root), "status", "--porcelain"],
+                                    capture_output=True, text=True)
+            commit = revision.stdout.strip() if revision.returncode == 0 else None
+            dirty = bool(status.stdout) if status.returncode == 0 else None
+    except FileNotFoundError:
+        pass  # Git is optional for source archives; unknown provenance stays null.
+    return {"commit": commit, "working_tree_dirty": dirty,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(), "python": platform.python_version(),
             "packages": {name: version(name) for name in
                          ("numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "openpyxl")}}

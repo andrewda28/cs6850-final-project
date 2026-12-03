@@ -68,10 +68,13 @@ def test_cli_synthetic_smoke():
     assert all(r["n_patients"] == 8 for r in summary["results"].values())
 
 
-def test_sensitive_paths_are_ignored():
+def test_sensitive_paths_are_ignored(tmp_path):
     root = Path(__file__).resolve().parents[1]
+    (tmp_path / ".gitignore").write_text((root / ".gitignore").read_text())
+    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True, capture_output=True)
     paths = ["data/patients.txt", "outputs/predictions.txt", "notes.ipynb", "nested/patients.csv",
              "nested/predictions.json", ".env.local", "credentials.txt", "private/review.txt"]
-    completed = subprocess.run(["git", "check-ignore", "--stdin"], input="\n".join(paths),
-                               text=True, capture_output=True, check=True, cwd=root)
+    completed = subprocess.run(["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--stdin"],
+                               input="\n".join(paths), text=True, capture_output=True,
+                               check=True, cwd=tmp_path)
     assert set(completed.stdout.splitlines()) == set(paths)

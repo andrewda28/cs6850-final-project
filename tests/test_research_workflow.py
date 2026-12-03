@@ -19,6 +19,22 @@ from src.research.artifacts import read_scores
 from src.research.metrics import binary_metrics
 
 
+def test_source_archive_metadata_does_not_require_git(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_research, "__file__", str(tmp_path / "run_research.py"))
+    report = run_research.metadata()
+    assert report["commit"] is None
+    assert report["working_tree_dirty"] is None
+    assert report["packages"]["scikit-learn"]
+
+
+def test_source_archive_metadata_does_not_claim_parent_repository(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_research, "__file__", str(tmp_path / "run_research.py"))
+    from subprocess import CompletedProcess
+    monkeypatch.setattr(run_research.subprocess, "run", lambda *a, **k:
+                        CompletedProcess(a[0], 0, str(tmp_path.parent) + "\n", ""))
+    assert run_research.metadata()["commit"] is None
+
+
 def test_research_inference_selection_and_test_evaluation(tmp_path, monkeypatch):
     dev, test = tmp_path / 'dev.csv', tmp_path / 'test.csv'
     frames = []
