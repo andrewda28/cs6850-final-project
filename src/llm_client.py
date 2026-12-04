@@ -150,7 +150,9 @@ class LocalClient:
                 raise ValueError("Incomplete local model response")
             score = json.loads(choice["message"]["content"])["score"]
             probability(score)
-            raw_usage = body.get("usage") or {}
+            raw_usage = body.get("usage")
+            if raw_usage is None:
+                raw_usage = {}
             if not isinstance(raw_usage, dict):
                 raise ValueError("Invalid usage object")
             usage = Usage(raw_usage.get("prompt_tokens"), raw_usage.get("completion_tokens"), 1)

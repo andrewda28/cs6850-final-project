@@ -11,6 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
+research = ["scikit-learn>=1.5,<2"]
 
 [tool.setuptools.packages.find]
 include = ["src*"]

@@ -1,9 +1,17 @@
 # CS 6850: AD/ADRD identification infrastructure
 
+For the experimental audit, development-only model selection, response capture,
+and frozen evaluation commands, see [Research protocol](docs/RESEARCH_PROTOCOL.md).
+Install `requirements-research.txt` to run those optional tools and their tests.
+Synthetic validation is complete separately from any clinical rerun; no improved
+clinical results are bundled in this repository.
+For the code submission and remaining experiment deliverables, see the
+[submission guide](docs/SUBMISSION.md).
+
 Shared Python infrastructure for the Cornell CS 6850 final research project comparing
 ICD diagnosis-code classification, diagnosis + one LLM, diagnosis + multiple LLM
-roles, and adaptive escalation. This repository currently contains **fully synthetic
-fixtures and research scaffolds only**. No MIMIC data, clinical ICD definitions,
+roles, and adaptive escalation. This repository contains the experiment pipeline,
+optional research tools, and **fully synthetic test fixtures**. No MIMIC data, clinical ICD definitions,
 human-labeled HW1 records, or experimental findings are included.
 
 The independent evaluation excludes all previously reviewed HW1 patients from its test cohort.
@@ -48,6 +56,8 @@ are zero because no inference occurs. Latency is measured and will vary.
 | `src/evaluation.py` | Metrics, confusion matrix, latency, usage, and review effort |
 | `src/experiment.py` | Cohort selection, model execution, validation, and aggregate report |
 | `run_experiment.py` | Synthetic-only command-line entry point |
+| `run_research_inference.py` | Private local inference capture and execution of a frozen selected policy |
+| `run_research.py`, `src/research/` | Data audit, development-only selection, extended evaluation, and figures |
 | `tests/` | Synthetic unit and integration tests; no model server or source data needed |
 
 These are **internal application schemas, not MIMIC schemas**:
@@ -125,7 +135,8 @@ does not guarantee deterministic inference on every backend.
 Use `LocalConfig` and `create_client("local", local_config=...)` in Python for
 configuration. Client failures and malformed scores fail the run with a generic
 error, without logging prompt or response bodies. Failed runs do not produce a
-partial comparative report; their incurred cost is not currently persisted.
+partial comparative report. The core runner does not persist their incurred cost;
+the optional research runner retains private call logs and failed-run status.
 
 ### Ollama on Apple Silicon
 
@@ -250,14 +261,15 @@ The runner publishes complete output files and stops if any case fails. It has
 no patient-level resume or retry. Measured latency varies across runs and
 excludes the shared evidence load and synthetic compatibility request.
 
-### Provenance of the 51-patient retrospective run
+### Team-reported provenance of the 51-patient retrospective run
 
-The original run finished on December 1, 2026 at approximately 01:02 EST.
+The team reported that the original run finished on December 1, 2026 at approximately 01:02 EST.
 It used the local integration working tree with uncommitted changes, including the
 three evidence and cohort modules restored here. The saved aggregate report has
 the model and evidence configurations but no source commit or worktree snapshot.
 The results therefore cannot be attributed to merge commit `3444365` or to this
-restoration. No real inference was rerun for the restoration.
+restoration. No real inference was rerun for the restoration. Those private run
+artifacts are not included here and were unavailable for the current audit.
 
 ## Loading HW1 development exports
 
@@ -376,8 +388,9 @@ route counts, and unknown-cost counts. Prediction latency excludes loading,
 sampling, and evaluation. Models run sequentially; local runtime comparisons will
 need a predeclared warm-up and order policy. Reference-label review cost is the
 **same shared annotation cost** repeated for context in each report; do not sum it
-across models. Model-specific human effort is recorded separately. Confidence
-intervals and statistical comparisons are future research work.
+across models. Model-specific human effort is recorded separately. The optional
+research workflow adds paired bootstrap intervals and model comparisons; see
+[the protocol and its statistical limitations](docs/RESEARCH_PROTOCOL.md).
 
 ## Team responsibilities
 

@@ -9,9 +9,9 @@ from tempfile import NamedTemporaryFile
 
 from recover_icd_versions import resolve_diagnoses
 from src.data_loader import HUMAN_LABEL_COLUMN, load_hw1
-from src.evaluate_cohort import load_independent
+from src.evaluate_cohort import annotation_effort, load_independent
 from src.evaluation import evaluate
-from src.evidence import EvidenceSources, csv_rows, enrich_patients
+from src.evidence import ENCOUNTER_COLUMNS, EvidenceSources, csv_rows, enrich_patients
 from src.evidence_policy import POLICIES, prepare_evidence
 from src.llm_client import LocalClient, LocalConfig
 from src.models import AdaptiveAgent, ICDBaseline, MultiAgent, SingleLLM
@@ -37,8 +37,8 @@ def _load_stratified(diagnosis_file, base):
     cohort = load_hw1([base / "stratified_test.csv"])
     if development_ids & cohort.development_ids:
         raise ValueError("Development and test overlap")
-    if len(development_ids) != 203 or len(cohort.encounters) != 51 or len(cohort.references) != 51:
-        raise ValueError("Expected frozen 203/51 split with binary test labels")
+    if not development_ids or len(cohort.references) != len(cohort.encounters):
+        raise ValueError("Expected nonempty development and test cohorts with binary test labels")
     patients, references = resolve_diagnoses(cohort, diagnosis_file)
     return patients, references, cohort.encounters
 
@@ -118,12 +118,14 @@ def run(args):
             result["escalation"] = {"count": count, "fraction": count / len(predictions)}
         results[model.name] = result
 
-    selected = 51 if args.stratified else 50
+    cohort_name = "stratified_test.csv" if args.stratified else "test_cohort.csv"
+    selected_rows = list(csv_rows(args.cohort_dir / cohort_name, ENCOUNTER_COLUMNS))
+    selected = len(selected_rows)
     report = {
         "schema_version": 1,
         "python_version": platform.python_version(),
         "data_version": "hw1-retrospective-stratified-v1" if args.stratified else "independent-test-cohort-v1",
-        "sampling": "80/20 stratified HW1 split" if args.stratified else "25 positive-enriched and 25 negative-enriched",
+        "sampling": "retrospective stratified HW1 split" if args.stratified else "supplied independently reviewed cohort; verify its sampling manifest",
         "selected_patients": selected,
         "evaluated_patients": len(references),
         "uncertain_exclusions": selected - len(references),
@@ -136,10 +138,13 @@ def run(args):
     }
     if args.stratified:
         report.update(
-            development_patients=203, pre_split_uncertain_exclusions=33,
-            reference_source="Existing HW1 annotations", split_seed=6850,
-            prior_data_exposure="ICD baseline previously evaluated on full HW1 cohort",
+            development_patients=sum(1 for _ in csv_rows(args.cohort_dir / "stratified_development.csv", ("subject_id",))),
+            pre_split_uncertain_exclusions=None,
+            reference_source="Existing HW1 annotations",
+            prior_data_exposure="Retrospective HW1 cohort; previously inspected model outcomes, not an untouched holdout",
         )
+    else:
+        report["cohort_annotation_effort"] = annotation_effort(args.cohort_dir)
     if args.prediction_export:
         def write_predictions(handle):
             writer = csv.DictWriter(handle, fieldnames=["case_number", "human_label", *configs])

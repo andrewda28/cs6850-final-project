@@ -61,6 +61,16 @@ development and must be excluded from the test cohort at the patient level.
   missing records, patient exclusion, reproducibility, escalation boundaries, and
   full workflow cost accounting. Avoid asserting wall-clock timings exactly.
 - Update README usage and limitations when contracts or workflow policies change.
+- Research extensions use `requirements-research.txt`. Run the complete suite with
+  those dependencies installed; skipped research tests are not full verification.
+- Fit thresholds, calibration, aggregation, and routing only on development data.
+  Preserve the original classifiers. Treat previously examined test results as
+  retrospective; do not describe that cohort as an untouched holdout.
+- Capture requested raw inference artifacts only in private, ignored run storage.
+  Keep terminal output aggregate-only. Preserve failed runs and reject incomplete
+  manifests. Never replace parsing failures with neutral prediction scores.
+- Distinguish replayed component costs from fresh live measurements. Report unknown
+  usage as unknown and describe fixed-order/cold-start timing limitations.
 - Inspect staged changes for sensitive content. PRs should state the concrete
   behavior, synthetic validation, limitations, and remaining HW1 integration points.
 - Team responsibilities are defined in README; do not invent member assignments.
