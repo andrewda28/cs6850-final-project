@@ -35,9 +35,10 @@ records source-code hashes.
 
 ## Complete the research deliverables
 
-The full team cohorts and original run artifacts were unavailable during this
-audit. The available individual HW1 export cannot replace them. The data/run owner
-must supply these within the approved environment:
+Keep the following inputs and their provenance in the approved environment.
+An individual HW1 export cannot replace the complete team cohort. Reconstructing
+a split from exports does not establish that it matches the original patient
+manifest, even when cohort counts and aggregate results agree:
 
 - Full development and evaluation cohorts, including the complete exclusion list
   and annotation provenance. Keep unresolved labels explicit.

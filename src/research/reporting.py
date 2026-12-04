@@ -15,7 +15,8 @@ from src.research.metrics import diagnostic_curves
 def figures(output, y, predictions, metrics):
     output = Path(output)
     plt.rcParams.update({"font.size": 10, "savefig.dpi": 300})
-    colors = plt.get_cmap("tab20")
+    color_count = 10 if len(predictions) <= 10 else 20
+    colors = plt.get_cmap(f"tab{color_count}")
     for field, xlabel, ylabel, file_name in (
         ("roc", "False-positive rate", "Sensitivity", "roc"),
         ("pr", "Recall", "Precision", "precision_recall"),
@@ -28,15 +29,17 @@ def figures(output, y, predictions, metrics):
             if field == "calibration":
                 values = [b for b in values if b["n"]]
                 ax.plot([b["mean_score"] for b in values], [b["positive_fraction"] for b in values],
-                        marker="o", label=name, color=colors(index % 20))
+                        marker="o", label=name, color=colors(index % color_count))
             elif values:
                 x, v = (values["fpr"], values["tpr"]) if field == "roc" else (values["recall"], values["precision"])
-                ax.plot(x, v, label=name, color=colors(index % 20))
+                ax.plot(x, v, label=name, color=colors(index % color_count))
         if field in {"roc", "calibration"}:
             ax.plot([0, 1], [0, 1], linestyle="--", color="gray", linewidth=1)
         else:
             ax.axhline(np.mean(y), linestyle="--", color="gray", linewidth=1, label="Cohort prevalence")
-        ax.set(xlabel=xlabel, ylabel=ylabel, xlim=(0, 1), ylim=(0, 1))
+        # Leave space around perfect curves so they do not disappear under the axes.
+        ax.set(xlabel=xlabel, ylabel=ylabel, xlim=(-.02, 1.02), ylim=(-.02, 1.02),
+               xticks=np.linspace(0, 1, 6), yticks=np.linspace(0, 1, 6))
         ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.02, 1))
         fig.savefig(output / f"{file_name}.png")
         fig.savefig(output / f"{file_name}.pdf")
